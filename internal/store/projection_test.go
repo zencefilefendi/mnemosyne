@@ -8,10 +8,10 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/grahamhelton/atel/internal/cost"
-	"github.com/grahamhelton/atel/internal/model"
-	"github.com/grahamhelton/atel/internal/report"
-	"github.com/grahamhelton/atel/internal/store"
+	"github.com/zencefilefendi/mnemosyne/internal/cost"
+	"github.com/zencefilefendi/mnemosyne/internal/model"
+	"github.com/zencefilefendi/mnemosyne/internal/report"
+	"github.com/zencefilefendi/mnemosyne/internal/store"
 )
 
 func TestRawOnlyEventsRemainReadableWithoutPoisoningReports(t *testing.T) {

@@ -14,7 +14,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/grahamhelton/atel/internal/model"
+	"github.com/zencefilefendi/mnemosyne/internal/model"
 )
 
 // GPT-4.1 mini's launch announcement explicitly keeps long-context rates flat.

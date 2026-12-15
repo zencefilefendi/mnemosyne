@@ -1,7 +1,7 @@
 package main
 
 import (
-	"github.com/grahamhelton/atel/internal/cli"
+	"github.com/zencefilefendi/mnemosyne/internal/cli"
 	"os"
 )
 

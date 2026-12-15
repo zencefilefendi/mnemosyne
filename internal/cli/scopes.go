@@ -7,9 +7,9 @@ import (
 	"strings"
 	"time"
 
-	"github.com/grahamhelton/atel/internal/cost"
-	"github.com/grahamhelton/atel/internal/outcomes"
-	"github.com/grahamhelton/atel/internal/scopes"
+	"github.com/zencefilefendi/mnemosyne/internal/cost"
+	"github.com/zencefilefendi/mnemosyne/internal/outcomes"
+	"github.com/zencefilefendi/mnemosyne/internal/scopes"
 )
 
 func (a *App) scope(ctx context.Context, args []string) error {
@@ -94,7 +94,7 @@ func (a *App) scopeCreate(ctx context.Context, args []string) error {
 		return err
 	}
 	view := scopes.Describe(m, hash)
-	return a.print(view, fmt.Sprintf("Scope %s frozen: %d executions through %d\nPricing: %s at %s\nManifest: %s\nRead: atel report --scope %s\n", terminalText(m.Name, false), view.Executions, m.ThroughSequence, terminalText(catalog.Version, false), knownText(m.PricingAt), view.Hash, terminalText(m.Name, false)))
+	return a.print(view, fmt.Sprintf("Scope %s frozen: %d executions through %d\nPricing: %s at %s\nManifest: %s\nRead: mnemo report --scope %s\n", terminalText(m.Name, false), view.Executions, m.ThroughSequence, terminalText(catalog.Version, false), knownText(m.PricingAt), view.Hash, terminalText(m.Name, false)))
 }
 
 func (a *App) scopeList(ctx context.Context, args []string) error {

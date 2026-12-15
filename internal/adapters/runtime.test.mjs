@@ -8,11 +8,11 @@ import { join } from 'node:path';
 import { after, test } from 'node:test';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
-const root = mkdtempSync(join(tmpdir(), 'atel-runtime-'));
+const root = mkdtempSync(join(tmpdir(), 'mnemo-runtime-'));
 after(() => rmSync(root, { recursive: true, force: true }));
-const bin = join(root, 'atel');
-execFileSync('go', ['build', '-o', bin, './cmd/atel'], { cwd: fileURLToPath(new URL('../../', import.meta.url)) });
-for (const key of Object.keys(process.env)) if (key.startsWith('ATEL_')) delete process.env[key];
+const bin = join(root, 'mnemo');
+execFileSync('go', ['build', '-o', bin, './cmd/mnemo'], { cwd: fileURLToPath(new URL('../../', import.meta.url)) });
+for (const key of Object.keys(process.env)) if (key.startsWith('MNEMO_')) delete process.env[key];
 process.env.PI_CODING_AGENT_DIR = join(root, 'pi-agent');
 
 function fixture(name) {
@@ -44,7 +44,7 @@ async function load(path) { return (await import(pathToFileURL(path).href)).defa
 test('Pi records arguments and final results by default and honors session opt-out', async () => {
   const f = fixture('pi');
   f.run('attach', 'pi');
-  const install = await load(join(f.cwd, '.pi/extensions/atel.ts'));
+  const install = await load(join(f.cwd, '.pi/extensions/mnemo.ts'));
   install(f.api);
   install(f.api);
   f.emit('session_start');
@@ -54,7 +54,7 @@ test('Pi records arguments and final results by default and honors session opt-o
   const result = { content: [{ type: 'text', text: 'demo output\n第二行' }], details: { exitCode: 1 } };
   f.emit('tool_execution_start', { ...call, args, prompt: 'PRIVATE' });
   f.emit('tool_execution_end', { ...call, result, durationMs: 12.5, isError: true, unrelated: 'PRIVATE' });
-  const toggle = action => f.commands.get('atel').handler(action, f.ctx);
+  const toggle = action => f.commands.get('mnemo').handler(action, f.ctx);
   await toggle('off');
   assert.equal(f.status(), undefined);
   f.emit('tool_execution_start', { ...call, args: { command: 'PRIVATE' } });
@@ -98,9 +98,9 @@ test('Pi records arguments and final results by default and honors session opt-o
 test('Pi keeps source conversations under the explicit launch ID', async () => {
   const f = fixture('launch-pi');
   f.run('attach', 'pi');
-  const install = await load(join(f.cwd, '.pi/extensions/atel.ts'));
-  process.env.ATEL_SESSION_ID = 'explicit';
-  try { install(f.api); } finally { delete process.env.ATEL_SESSION_ID; }
+  const install = await load(join(f.cwd, '.pi/extensions/mnemo.ts'));
+  process.env.MNEMO_SESSION_ID = 'explicit';
+  try { install(f.api); } finally { delete process.env.MNEMO_SESSION_ID; }
   f.emit('session_start');
   f.emit('session_shutdown');
   f.ctx.sessionManager.getSessionId = () => 'switched';
@@ -113,7 +113,7 @@ test('Pi keeps source conversations under the explicit launch ID', async () => {
 test('Pi stores user text and reconciles assistant usage without recording replies or images', async () => {
   const f = fixture('messages');
   f.run('attach', 'pi');
-  const install = await load(join(f.cwd, '.pi/extensions/atel.ts'));
+  const install = await load(join(f.cwd, '.pi/extensions/mnemo.ts'));
   install(f.api);
   f.emit('session_start');
   const send = message => f.emit('message_end', { message });
@@ -135,7 +135,7 @@ test('Pi stores user text and reconciles assistant usage without recording repli
   send(message);
   send(message);
   f.emit('turn_end', { turnIndex: 0, message });
-  await f.commands.get('atel').handler('off', f.ctx);
+  await f.commands.get('mnemo').handler('off', f.ctx);
   send({ role: 'user', content: 'EXCLUDED' });
   send({ ...message, responseId: 'EXCLUDED' });
   const events = f.events();
@@ -164,10 +164,10 @@ test('Pi stores user text and reconciles assistant usage without recording repli
 });
 
 test('Pi prompt and usage controls are independent', async () => {
-  for (const key of ['ATEL_PI_PROMPTS', 'ATEL_PI_USAGE']) {
+  for (const key of ['MNEMO_PI_PROMPTS', 'MNEMO_PI_USAGE']) {
     const f = fixture(key);
     f.run('attach', 'pi');
-    const install = await load(join(f.cwd, '.pi/extensions/atel.ts'));
+    const install = await load(join(f.cwd, '.pi/extensions/mnemo.ts'));
     process.env[key] = '0';
     try { install(f.api); } finally { delete process.env[key]; }
     f.emit('session_start');
@@ -175,8 +175,8 @@ test('Pi prompt and usage controls are independent', async () => {
     f.emit('message_end', { message: { role: 'assistant', model: 'demo', stopReason: 'aborted' } });
     const events = f.events();
     assert.equal(events.length, 2);
-    assert.equal(events[1].payload.message.role, key === 'ATEL_PI_PROMPTS' ? 'assistant' : 'user');
-    if (key === 'ATEL_PI_PROMPTS') {
+    assert.equal(events[1].payload.message.role, key === 'MNEMO_PI_PROMPTS' ? 'assistant' : 'user');
+    if (key === 'MNEMO_PI_PROMPTS') {
       const summary = JSON.parse(f.run('--json', 'summary', events[0].session_id));
       assert.equal(summary.usage.summary.coverage.missing_usage, 1);
       assert(summary.observations.some(o => o.kind === 'interruption'));
@@ -184,12 +184,12 @@ test('Pi prompt and usage controls are independent', async () => {
   }
 });
 
-test('ATEL_PI_TOOLS=0 omits payloads but preserves error and timing metadata', async () => {
+test('MNEMO_PI_TOOLS=0 omits payloads but preserves error and timing metadata', async () => {
   const f = fixture('metadata');
   f.run('attach', 'pi');
-  const install = await load(join(f.cwd, '.pi/extensions/atel.ts'));
-  process.env.ATEL_PI_TOOLS = '0';
-  try { install(f.api); } finally { delete process.env.ATEL_PI_TOOLS; }
+  const install = await load(join(f.cwd, '.pi/extensions/mnemo.ts'));
+  process.env.MNEMO_PI_TOOLS = '0';
+  try { install(f.api); } finally { delete process.env.MNEMO_PI_TOOLS; }
   f.emit('session_start');
   f.emit('message_end', { message: { role: 'user', content: 'PRIVATE' } });
   f.emit('message_end', { message: { role: 'assistant', provider: 'PRIVATE', usage: { input: 123 } } });
@@ -211,14 +211,14 @@ test('ATEL_PI_TOOLS=0 omits payloads but preserves error and timing metadata', a
 test('global Pi discovers ancestors, respects legacy consent, and yields to a trusted local install', async () => {
   const f = fixture('auto');
   f.run('attach', '--global', 'pi');
-  const install = await load(join(process.env.PI_CODING_AGENT_DIR, 'extensions/atel-auto.ts'));
+  const install = await load(join(process.env.PI_CODING_AGENT_DIR, 'extensions/mnemo-auto.ts'));
   install(f.api);
   f.ctx.cwd = join(f.cwd, 'nested');
   mkdirSync(f.ctx.cwd);
   f.api.appendEntry('telemetry.capture-off.v1', 'auto');
   f.emit('session_start');
   assert.equal(f.events().length, 0);
-  await f.commands.get('atel').handler('on', f.ctx);
+  await f.commands.get('mnemo').handler('on', f.ctx);
   f.emit('tool_execution_start', { toolCallId: 'global', toolName: 'read', args: { path: 'sample' } });
   f.emit('tool_execution_end', { toolCallId: 'global', toolName: 'read', result: null, isError: false });
   f.emit('session_shutdown');
@@ -236,11 +236,11 @@ test('global Pi discovers ancestors, respects legacy consent, and yields to a tr
 test('omp preserves subagent identity and keeps failed acknowledgements pending', async () => {
   const f = fixture('omp');
   f.run('attach', 'omp');
-  const install = await load(join(f.cwd, '.omp/extensions/atel.ts'));
+  const install = await load(join(f.cwd, '.omp/extensions/mnemo.ts'));
   const pending = join(root, 'pending');
   mkdirSync(pending);
-  process.env.ATEL_CAPTURE_STATUS_DIR = pending;
-  process.env.ATEL_SESSION_ID = 'launched';
+  process.env.MNEMO_CAPTURE_STATUS_DIR = pending;
+  process.env.MNEMO_SESSION_ID = 'launched';
   install(f.api);
   install(f.api);
   f.emit('message_end', { message: { role: 'assistant', content: 'done' } });

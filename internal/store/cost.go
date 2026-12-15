@@ -12,8 +12,8 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/grahamhelton/atel/internal/cost"
-	"github.com/grahamhelton/atel/internal/model"
+	"github.com/zencefilefendi/mnemosyne/internal/cost"
+	"github.com/zencefilefendi/mnemosyne/internal/model"
 )
 
 // costProjection is an allowlist: prompts, request headers, message content and

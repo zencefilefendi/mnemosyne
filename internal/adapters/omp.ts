@@ -1,4 +1,4 @@
-// atel-adapter=1
+// mnemo-adapter=1
 // Installed OMP ExtensionAPI: factories are rebound for every subagent runtime.
 import { spawnSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
@@ -6,8 +6,8 @@ import { mkdtempSync, rmdirSync } from "node:fs";
 import { isAbsolute, join } from "node:path";
 import type { ExtensionAPI, ExtensionContext, ExtensionEvent } from "@oh-my-pi/pi-coding-agent";
 
-const attachedProject = ""; // atel-project
-const attachedExecutable = "atel"; // atel-executable
+const attachedProject = ""; // mnemo-project
+const attachedExecutable = "mnemo"; // mnemo-executable
 
 // Recorder diagnostics can contain payload-derived text. Escape terminal controls
 // and bound UTF-8 bytes before sending the same message to stderr and the UI.
@@ -25,18 +25,18 @@ function terminalDiagnostic(value: string, limit = 2048): string {
   return text;
 }
 
-export default function atel(pi: ExtensionAPI) {
+export default function mnemo(pi: ExtensionAPI) {
   // Snapshot routing once: later cwd changes must not redirect observations.
-  const key = Symbol.for("atel.extension.instances");
+  const key = Symbol.for("mnemo.extension.instances");
   const globals = globalThis as typeof globalThis & { [key: symbol]: WeakSet<object> | undefined };
   const instances = globals[key] ??= new WeakSet<object>();
   if (instances.has(pi)) return;
-  const project = process.env.ATEL_PROJECT || attachedProject;
-  const executable = process.env.ATEL_BIN || attachedExecutable;
-  const captureSession = process.env.ATEL_SESSION_ID || randomUUID();
-  const statusDir = process.env.ATEL_CAPTURE_STATUS_DIR;
+  const project = process.env.MNEMO_PROJECT || attachedProject;
+  const executable = process.env.MNEMO_BIN || attachedExecutable;
+  const captureSession = process.env.MNEMO_SESSION_ID || randomUUID();
+  const statusDir = process.env.MNEMO_CAPTURE_STATUS_DIR;
   if (!project || !isAbsolute(project) || !isAbsolute(executable)) {
-    throw new Error("atel requires absolute ATEL_PROJECT and ATEL_BIN (or project attach)");
+    throw new Error("mnemo requires absolute MNEMO_PROJECT and MNEMO_BIN (or project attach)");
   }
   instances.add(pi);
 
@@ -65,7 +65,7 @@ export default function atel(pi: ExtensionAPI) {
     } catch (error) {
       const type = terminalDiagnostic(event.type, 128);
       const detail = error instanceof Error ? error.message : "unknown recorder error";
-      const message = terminalDiagnostic(`atel capture failed (${type}): ${detail}`);
+      const message = terminalDiagnostic(`mnemo capture failed (${type}): ${detail}`);
       process.stderr.write(message + "\n");
       if (ctx.hasUI) ctx.ui.notify(message, "error");
       throw new Error(message);
@@ -84,7 +84,7 @@ export default function atel(pi: ExtensionAPI) {
   pi.on("session_compact", record);
   pi.on("session_shutdown", record);
   // This hook repeats the entire conversation before each request.
-  if (process.env.ATEL_FULL_CONTEXT === "1") pi.on("context", record);
+  if (process.env.MNEMO_FULL_CONTEXT === "1") pi.on("context", record);
   pi.on("before_provider_request", record);
   pi.on("after_provider_response", record);
   pi.on("before_agent_start", record);

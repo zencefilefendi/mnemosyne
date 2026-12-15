@@ -1,18 +1,18 @@
-// atel-adapter=1
+// mnemo-adapter=1
 import { spawnSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { lstatSync, mkdtempSync, readFileSync, rmdirSync } from "node:fs";
 import { dirname, isAbsolute, join } from "node:path";
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 
-const attachedProject = ""; // atel-project
-const attachedExecutable = "atel"; // atel-executable
-const instances = Symbol.for("atel.pi.instances");
+const attachedProject = ""; // mnemo-project
+const attachedExecutable = "mnemo"; // mnemo-executable
+const instances = Symbol.for("mnemo.pi.instances");
 
 // Discovery never creates a directory or follows a recorder symlink.
 function discover(cwd: string): string {
   for (let root = cwd; isAbsolute(root); root = dirname(root)) {
-    const dir = join(root, ".atel");
+    const dir = join(root, ".mnemo");
     const marker = lstatSync(dir, { throwIfNoEntry: false });
     if (marker && !marker.isDirectory()) return "";
     const db = marker && lstatSync(join(dir, "events.sqlite"), { throwIfNoEntry: false });
@@ -23,12 +23,12 @@ function discover(cwd: string): string {
 }
 
 function localAdapter(cwd: string): boolean {
-  const path = join(cwd, ".pi", "extensions", "atel.ts");
+  const path = join(cwd, ".pi", "extensions", "mnemo.ts");
   return !!lstatSync(path, { throwIfNoEntry: false })?.isFile() &&
-    readFileSync(path, "utf8").startsWith("// atel-adapter=1\n");
+    readFileSync(path, "utf8").startsWith("// mnemo-adapter=1\n");
 }
 
-export default function atel(pi: ExtensionAPI) {
+export default function mnemo(pi: ExtensionAPI) {
   const auto = !attachedProject;
   if (!auto) {
     const globals = globalThis as typeof globalThis & { [instances]?: WeakSet<object> };
@@ -36,31 +36,31 @@ export default function atel(pi: ExtensionAPI) {
     if (seen.has(pi)) return;
     seen.add(pi);
   }
-  const statusDir = process.env.ATEL_CAPTURE_STATUS_DIR;
-  if (auto && statusDir) return; // atel run supplies its own extension.
-  let project = auto ? "" : process.env.ATEL_PROJECT || attachedProject;
-  const bin = auto ? attachedExecutable : process.env.ATEL_BIN || attachedExecutable;
-  if ((!auto && !isAbsolute(project)) || !isAbsolute(bin)) throw new Error("atel: invalid recorder path");
-  const launchSession = !auto && process.env.ATEL_SESSION_ID;
+  const statusDir = process.env.MNEMO_CAPTURE_STATUS_DIR;
+  if (auto && statusDir) return; // mnemo run supplies its own extension.
+  let project = auto ? "" : process.env.MNEMO_PROJECT || attachedProject;
+  const bin = auto ? attachedExecutable : process.env.MNEMO_BIN || attachedExecutable;
+  if ((!auto && !isAbsolute(project)) || !isAbsolute(bin)) throw new Error("mnemo: invalid recorder path");
+  const launchSession = !auto && process.env.MNEMO_SESSION_ID;
   let session = launchSession || randomUUID();
-  const captureTools = process.env.ATEL_PI_TOOLS !== "0";
+  const captureTools = process.env.MNEMO_PI_TOOLS !== "0";
   // Preserve the original metadata-only switch unless explicitly overridden.
-  const capturePrompts = process.env.ATEL_PI_PROMPTS === undefined ? captureTools : process.env.ATEL_PI_PROMPTS === "1";
-  const captureUsage = process.env.ATEL_PI_USAGE === undefined ? captureTools : process.env.ATEL_PI_USAGE === "1";
+  const capturePrompts = process.env.MNEMO_PI_PROMPTS === undefined ? captureTools : process.env.MNEMO_PI_PROMPTS === "1";
+  const captureUsage = process.env.MNEMO_PI_USAGE === undefined ? captureTools : process.env.MNEMO_PI_USAGE === "1";
   const capture = { toolCapture: captureTools ? "full" : "metadata", capturePrompts, captureUsage };
-  const offMarker = "atel.capture-off.v1";
-  const onMarker = "atel.capture-on.v1";
+  const offMarker = "mnemo.capture-off.v1";
+  const onMarker = "mnemo.capture-on.v1";
   let disabled = false;
   function record(ctx: ExtensionContext, event: Record<string, unknown>) {
     if (!project || disabled) return;
     try {
       ingest(ctx, event);
     } catch (error) {
-      if (ctx.mode === "tui") ctx.ui.setStatus("atel", "atel: capture error");
+      if (ctx.mode === "tui") ctx.ui.setStatus("mnemo", "mnemo: capture error");
       throw error;
     }
     if (ctx.mode === "tui" && event.type === "session_start") {
-      ctx.ui.setStatus("atel", "● atel REC");
+      ctx.ui.setStatus("mnemo", "● mnemo REC");
     }
   }
   function ingest(ctx: ExtensionContext, event: Record<string, unknown>) {
@@ -70,8 +70,8 @@ export default function atel(pi: ExtensionAPI) {
       input: JSON.stringify(event), stdio: ["pipe", "ignore", "ignore"], timeout: 10000,
     });
     if (result.error || result.status !== 0) {
-      process.stderr.write(`atel: failed to record ${event.type}\n`);
-      throw new Error(`atel: failed to record ${event.type}`);
+      process.stderr.write(`mnemo: failed to record ${event.type}\n`);
+      throw new Error(`mnemo: failed to record ${event.type}`);
     }
     if (pending) rmdirSync(pending);
   }
@@ -83,7 +83,7 @@ export default function atel(pi: ExtensionAPI) {
     }
     if (!project) return;
     // Pi can reuse this instance across /new and /resume. Only an explicit
-    // atel launch owns an execution ID across those lifecycle boundaries.
+    // mnemo launch owns an execution ID across those lifecycle boundaries.
     if (!launchSession) session = randomUUID();
     const sourceSession = ctx.sessionManager.getSessionId();
     // A reused extension instance must not carry another session's choice.
@@ -95,8 +95,8 @@ export default function atel(pi: ExtensionAPI) {
       if (entry.customType === onMarker || entry.customType === "telemetry.capture-on.v1") disabled = false;
     }
     // Only the recorder that owns this session registers the command.
-    pi.registerCommand("atel", {
-      description: "Control recording for this session: /atel on|off",
+    pi.registerCommand("mnemo", {
+      description: "Control recording for this session: /mnemo on|off",
       handler: async (args, commandCtx) => {
         const action = args.trim();
         if (action === "on") {
@@ -105,21 +105,21 @@ export default function atel(pi: ExtensionAPI) {
             ingest(commandCtx, { type: "capture.resumed", ...capture });
             pi.appendEntry(onMarker, sourceSession);
             disabled = false;
-            if (commandCtx.mode === "tui") commandCtx.ui.setStatus("atel", "● atel REC");
+            if (commandCtx.mode === "tui") commandCtx.ui.setStatus("mnemo", "● mnemo REC");
           }
-          commandCtx.ui.notify("Atel is on for this session.", "info");
+          commandCtx.ui.notify("Mnemo is on for this session.", "info");
           return;
         }
         if (action !== "off") {
-          commandCtx.ui.notify("Usage: /atel on|off", "info");
+          commandCtx.ui.notify("Usage: /mnemo on|off", "info");
           return;
         }
         if (!disabled) {
           disabled = true;
-          commandCtx.ui.setStatus("atel", undefined);
+          commandCtx.ui.setStatus("mnemo", undefined);
           pi.appendEntry(offMarker, sourceSession);
         }
-        commandCtx.ui.notify("Atel is off for this session.", "info");
+        commandCtx.ui.notify("Mnemo is off for this session.", "info");
       },
     });
     record(ctx, { type: e.type, reason: e.reason, ...capture });
@@ -128,7 +128,7 @@ export default function atel(pi: ExtensionAPI) {
     try {
       record(ctx, { type: e.type, reason: e.reason });
     } finally {
-      if (project && ctx.mode === "tui") ctx.ui.setStatus("atel", undefined);
+      if (project && ctx.mode === "tui") ctx.ui.setStatus("mnemo", undefined);
     }
   });
   pi.on("turn_start", (e, ctx) => record(ctx, { type: e.type, turnIndex: e.turnIndex }));

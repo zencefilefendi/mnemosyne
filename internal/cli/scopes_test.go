@@ -7,7 +7,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/grahamhelton/atel/internal/scopes"
+	"github.com/zencefilefendi/mnemosyne/internal/scopes"
 )
 
 func TestFrozenScopeExcludesLaterWorkAndRetainsIndependentInputs(t *testing.T) {
@@ -63,7 +63,7 @@ func TestRestoreSnapshotAndScopeWithRawOnlyEvidence(t *testing.T) {
 	mustInvoke(t, root, `{"type":"tool_execution_start","args":1,"args":2}`, "ingest", "--harness", "omp", "--session", "ambiguous")
 	mustInvoke(t, root, "", "scope", "create", "frozen")
 	before := readProjectReport(t, root, "--scope", "frozen")
-	state := filepath.Join(restored, ".atel")
+	state := filepath.Join(restored, ".mnemo")
 	if err := os.MkdirAll(filepath.Join(state, "scopes"), 0700); err != nil {
 		t.Fatal(err)
 	}
@@ -71,7 +71,7 @@ func TestRestoreSnapshotAndScopeWithRawOnlyEvidence(t *testing.T) {
 	if code, _, _ := invoke(t, restored, "", "report", "--scope", "frozen"); code != 4 {
 		t.Fatal("SQLite backup unexpectedly included a scope manifest")
 	}
-	manifest, err := os.ReadFile(filepath.Join(root, ".atel", "scopes", "frozen.json"))
+	manifest, err := os.ReadFile(filepath.Join(root, ".mnemo", "scopes", "frozen.json"))
 	if err != nil {
 		t.Fatal(err)
 	}

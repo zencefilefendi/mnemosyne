@@ -2,7 +2,7 @@ package cli
 
 import (
 	"encoding/json"
-	"github.com/grahamhelton/atel/internal/model"
+	"github.com/zencefilefendi/mnemosyne/internal/model"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -141,7 +141,7 @@ func TestActionsErrorsEmptyReadsAndBounds(t *testing.T) {
 	for _, command := range []string{"actions", "action"} {
 		mustInvoke(t, root, "", command, "--help")
 	}
-	if _, err := os.Stat(filepath.Join(root, ".atel")); !os.IsNotExist(err) {
+	if _, err := os.Stat(filepath.Join(root, ".mnemo")); !os.IsNotExist(err) {
 		t.Fatalf("action reads/help created state: %v", err)
 	}
 	mustInvoke(t, root, "", "init")
@@ -224,7 +224,7 @@ func TestActionPreviewEscapesControlsAndBoundsUnicode(t *testing.T) {
 
 func TestActionsThroughCLIUsesBoundedEvidence(t *testing.T) {
 	root, proposal, start, result := actionFixture(t)
-	database := filepath.Join(root, ".atel", "events.sqlite")
+	database := filepath.Join(root, ".mnemo", "events.sqlite")
 	before, err := os.ReadFile(database)
 	if err != nil {
 		t.Fatal(err)
@@ -282,7 +282,7 @@ func TestActionsThroughCLIRejectsInvalidBoundsWithoutState(t *testing.T) {
 		}
 		mustInvoke(t, root, "", command, "--help")
 	}
-	if _, err := os.Stat(filepath.Join(root, ".atel")); !os.IsNotExist(err) {
+	if _, err := os.Stat(filepath.Join(root, ".mnemo")); !os.IsNotExist(err) {
 		t.Fatalf("invalid bounded reads/help created state: %v", err)
 	}
 	for _, args := range [][]string{{"actions", "--through", "1"}, {"action", "--through", "1", "missing"}} {

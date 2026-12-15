@@ -7,12 +7,12 @@ import (
 	"strconv"
 	"testing"
 
-	"github.com/grahamhelton/atel/internal/model"
+	"github.com/zencefilefendi/mnemosyne/internal/model"
 )
 
 func TestEventsThroughCLIPaginationAndReadOnly(t *testing.T) {
 	root, proposal, start, result := actionFixture(t)
-	database := filepath.Join(root, ".atel", "events.sqlite")
+	database := filepath.Join(root, ".mnemo", "events.sqlite")
 	before, err := os.ReadFile(database)
 	if err != nil {
 		t.Fatal(err)
@@ -79,7 +79,7 @@ func TestEventsThroughCLIRejectsInvalidBoundsWithoutState(t *testing.T) {
 	if code != 4 || out != "" {
 		t.Fatalf("valid bound on missing project: code=%d out=%q", code, out)
 	}
-	if _, err := os.Stat(filepath.Join(root, ".atel")); !os.IsNotExist(err) {
+	if _, err := os.Stat(filepath.Join(root, ".mnemo")); !os.IsNotExist(err) {
 		t.Fatalf("bounded reads/help created state: %v", err)
 	}
 }

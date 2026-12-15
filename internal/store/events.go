@@ -9,7 +9,7 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/grahamhelton/atel/internal/model"
+	"github.com/zencefilefendi/mnemosyne/internal/model"
 )
 
 const eventColumns = `sequence, id, received_at, session_id, harness, source_session_id, harness_version, adapter_version, type, source_event_id, source_timestamp, agent_id, parent_agent_id, turn_id, tool_call_id, tool_name, working_directory, payload, coalesce((` + projectionIssueSQL + `),'')`

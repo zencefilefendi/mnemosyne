@@ -11,19 +11,19 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/grahamhelton/atel/internal/model"
+	"github.com/zencefilefendi/mnemosyne/internal/model"
 )
 
 func TestPiAutoInstall(t *testing.T) {
 	dir := t.TempDir()
 	t.Setenv("PI_CODING_AGENT_DIR", dir)
-	bin := filepath.Join(dir, "bin with spaces", "atel")
+	bin := filepath.Join(dir, "bin with spaces", "mnemo")
 	for range 2 {
 		path, err := InstallPiAuto(bin)
 		if err != nil {
 			t.Fatal(err)
 		}
-		if path != filepath.Join(dir, "extensions", "atel-auto.ts") {
+		if path != filepath.Join(dir, "extensions", "mnemo-auto.ts") {
 			t.Fatal(path)
 		}
 		data, err := os.ReadFile(path)
@@ -31,7 +31,7 @@ func TestPiAutoInstall(t *testing.T) {
 			t.Fatalf("missing recorder: %v", err)
 		}
 	}
-	path := filepath.Join(dir, "extensions", "atel-auto.ts")
+	path := filepath.Join(dir, "extensions", "mnemo-auto.ts")
 	if err := os.WriteFile(path, []byte("user extension"), 0600); err != nil {
 		t.Fatal(err)
 	}
@@ -50,7 +50,7 @@ func TestCodexAttachPreservesAndIsIdempotent(t *testing.T) {
 	if err := os.WriteFile(path, before, 0600); err != nil {
 		t.Fatal(err)
 	}
-	executable := filepath.Join(root, "bin with 'quotes'", "atel;$(touch nope)")
+	executable := filepath.Join(root, "bin with 'quotes'", "mnemo;$(touch nope)")
 	got, err := Attach(root, "codex", executable)
 	if err != nil {
 		t.Fatal(err)
@@ -104,7 +104,7 @@ func TestCodexAttachPreservesAndIsIdempotent(t *testing.T) {
 			}
 		}
 		if count != 1 {
-			t.Fatalf("%s: %d atel entries", event, count)
+			t.Fatalf("%s: %d mnemo entries", event, count)
 		}
 	}
 	if _, err := Attach(root, "codex", executable); err != nil {
@@ -132,11 +132,11 @@ func TestAttachUpdatesOnlyOwnedHandlers(t *testing.T) {
 		t.Fatal(err)
 	}
 	path := filepath.Join(root, ".codex", "hooks.json")
-	content := `{"hooks":{"Stop":[{"matcher":"custom","future":42,"hooks":[{"type":"command","command":": atel-adapter=1; old"},{"type":"command","command":"keep me"}]}]}}`
+	content := `{"hooks":{"Stop":[{"matcher":"custom","future":42,"hooks":[{"type":"command","command":": mnemo-adapter=1; old"},{"type":"command","command":"keep me"}]}]}}`
 	if err := os.WriteFile(path, []byte(content), 0600); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := Attach(root, "codex", "/new/atel"); err != nil {
+	if _, err := Attach(root, "codex", "/new/mnemo"); err != nil {
 		t.Fatal(err)
 	}
 	data, err := os.ReadFile(path)
@@ -170,7 +170,7 @@ func TestAttachRejectsMalformedAndSymlinkedConfig(t *testing.T) {
 			if err := os.WriteFile(path, []byte(malformed), 0600); err != nil {
 				t.Fatal(err)
 			}
-			if _, err := Attach(root, "codex", "/bin/atel"); err == nil {
+			if _, err := Attach(root, "codex", "/bin/mnemo"); err == nil {
 				t.Fatal("accepted malformed settings")
 			}
 			got, err := os.ReadFile(path)
@@ -183,7 +183,7 @@ func TestAttachRejectsMalformedAndSymlinkedConfig(t *testing.T) {
 	if err := os.Symlink(elsewhere, filepath.Join(root, ".codex")); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := Attach(root, "codex", "/bin/atel"); err == nil {
+	if _, err := Attach(root, "codex", "/bin/mnemo"); err == nil {
 		t.Fatal("followed project directory symlink")
 	}
 	root = t.TempDir()
@@ -197,7 +197,7 @@ func TestAttachRejectsMalformedAndSymlinkedConfig(t *testing.T) {
 	if err := os.Symlink(target, filepath.Join(root, ".codex", "hooks.json")); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := Attach(root, "codex", "/bin/atel"); err == nil {
+	if _, err := Attach(root, "codex", "/bin/mnemo"); err == nil {
 		t.Fatal("followed hooks file symlink")
 	}
 }
@@ -210,11 +210,11 @@ func TestAttachPreservesEmptyUnownedExtension(t *testing.T) {
 			if err := os.MkdirAll(dir, 0700); err != nil {
 				t.Fatal(err)
 			}
-			path := filepath.Join(dir, "atel.ts")
+			path := filepath.Join(dir, "mnemo.ts")
 			if err := os.WriteFile(path, nil, 0600); err != nil {
 				t.Fatal(err)
 			}
-			if _, err := Attach(root, harness, "/bin/atel"); !errors.Is(err, model.ErrConflict) {
+			if _, err := Attach(root, harness, "/bin/mnemo"); !errors.Is(err, model.ErrConflict) {
 				t.Fatalf("expected ownership conflict, got %v", err)
 			}
 			if data, err := os.ReadFile(path); err != nil || len(data) != 0 {
@@ -343,7 +343,7 @@ func TestCodexCommandDoesNotInterpretPathsOrPayload(t *testing.T) {
 	}
 	capture := filepath.Join(root, "argv")
 	payloadPath := filepath.Join(root, "payload")
-	executable := filepath.Join(root, "atel ' ; $(touch injected)")
+	executable := filepath.Join(root, "mnemo ' ; $(touch injected)")
 	script := "#!/bin/sh\nprintf '%s\\n' \"$@\" > " + shellQuote(capture) + "\ncat > " + shellQuote(payloadPath) + "\n"
 	if err := os.WriteFile(executable, []byte(script), 0700); err != nil {
 		t.Fatal(err)
@@ -406,7 +406,7 @@ func TestCodexHookRetainsUnacknowledgedReceiptWhenRecorderIsMissing(t *testing.T
 	}
 	statusDir := t.TempDir()
 	command := exec.Command("/bin/sh", "-c", groups[0].Hooks[0].Command)
-	command.Env = append(os.Environ(), "ATEL_CAPTURE_STATUS_DIR="+statusDir)
+	command.Env = append(os.Environ(), "MNEMO_CAPTURE_STATUS_DIR="+statusDir)
 	command.Stdin = strings.NewReader(`{"hook_event_name":"SessionEnd","session_id":"source"}`)
 	var stdout, stderr bytes.Buffer
 	command.Stdout, command.Stderr = &stdout, &stderr

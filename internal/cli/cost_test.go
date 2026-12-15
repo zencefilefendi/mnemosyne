@@ -8,8 +8,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/grahamhelton/atel/internal/cost"
-	"github.com/grahamhelton/atel/internal/model"
+	"github.com/zencefilefendi/mnemosyne/internal/cost"
+	"github.com/zencefilefendi/mnemosyne/internal/model"
 )
 
 func costCatalogFixture(t *testing.T) string {
@@ -101,7 +101,7 @@ func TestCostCLIUnknownEvidenceIsNotFree(t *testing.T) {
 func TestCostCLIErrorsAndHelpDoNotInitialize(t *testing.T) {
 	root := t.TempDir()
 	mustInvoke(t, root, "", "cost", "--help")
-	if _, err := os.Stat(filepath.Join(root, ".atel")); !os.IsNotExist(err) {
+	if _, err := os.Stat(filepath.Join(root, ".mnemo")); !os.IsNotExist(err) {
 		t.Fatalf("help created state: %v", err)
 	}
 	for _, args := range [][]string{{"cost"}, {"cost", "--session", "x", "--group-by", "tool"}, {"cost", "--session", "x", "--through", "0"}, {"cost", "--session", "x", "--through", "-1"}, {"cost", "--session", "x", "extra"}, {"cost", "--session", "x", "--pricing", ""}} {

@@ -8,9 +8,9 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/grahamhelton/atel/internal/adapters"
-	"github.com/grahamhelton/atel/internal/model"
 	"github.com/mattn/go-isatty"
+	"github.com/zencefilefendi/mnemosyne/internal/adapters"
+	"github.com/zencefilefendi/mnemosyne/internal/model"
 )
 
 func terminalColor(out io.Writer) bool {
@@ -34,12 +34,12 @@ func renderInit(p model.Project, setup adapters.SetupResult, color bool) string 
 	if cwd, err := os.Getwd(); err == nil && cwd == root {
 		root = filepath.Base(root)
 	}
-	fmt.Fprintf(&b, "\n%s %s  %s\n\n", style("32", "✓"), style("1", "atel initialized"), terminalText(root, false))
-	row("Database", ".atel/events.sqlite")
-	row("Git ignore", ".atel/")
+	fmt.Fprintf(&b, "\n%s %s  %s\n\n", style("32", "✓"), style("1", "mnemo initialized"), terminalText(root, false))
+	row("Database", ".mnemo/events.sqlite")
+	row("Git ignore", ".mnemo/")
 	row("Agent skill", setup.Skill)
 	if len(setup.Agents) == 0 {
-		fmt.Fprintf(&b, "\n%s No supported agents found on PATH.\n  Install Pi, omp or Codex, then rerun %s.\n\n", style("33", "!"), command("atel init"))
+		fmt.Fprintf(&b, "\n%s No supported agents found on PATH.\n  Install Pi, omp or Codex, then rerun %s.\n\n", style("33", "!"), command("mnemo init"))
 		return b.String()
 	}
 	row("Configured", style("32", strings.Join(setup.Agents, ", ")))
@@ -48,6 +48,6 @@ func renderInit(p model.Project, setup adapters.SetupResult, color bool) string 
 	if slices.Contains(setup.Agents, "codex") {
 		fmt.Fprintf(&b, "  In Codex, use %s to review and trust the hooks.\n", command("/hooks"))
 	}
-	fmt.Fprintf(&b, "  Run %s to check that recording started.\n\n", command("atel sessions"))
+	fmt.Fprintf(&b, "  Run %s to check that recording started.\n\n", command("mnemo sessions"))
 	return b.String()
 }

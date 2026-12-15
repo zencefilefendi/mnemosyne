@@ -9,7 +9,7 @@ import (
 	"testing"
 	"unicode"
 
-	"github.com/grahamhelton/atel/internal/report"
+	"github.com/zencefilefendi/mnemosyne/internal/report"
 )
 
 func readTimeline(t *testing.T, root string, flags ...string) report.Timeline {
@@ -201,7 +201,7 @@ func TestReportCLIInvalidInputAndMissingState(t *testing.T) {
 	for _, command := range []string{"summary", "timeline"} {
 		mustInvoke(t, root, "", command, "--help")
 	}
-	if _, err := os.Stat(filepath.Join(root, ".atel")); !os.IsNotExist(err) {
+	if _, err := os.Stat(filepath.Join(root, ".mnemo")); !os.IsNotExist(err) {
 		t.Fatalf("help opened state: %v", err)
 	}
 	for _, args := range [][]string{

@@ -12,7 +12,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/grahamhelton/atel/internal/model"
+	"github.com/zencefilefendi/mnemosyne/internal/model"
 	"modernc.org/sqlite"
 	sqlite3 "modernc.org/sqlite/lib"
 )
@@ -88,7 +88,7 @@ finished:
 	return nil
 }
 
-func databasePath(root string) string { return filepath.Join(root, ".atel", "events.sqlite") }
+func databasePath(root string) string { return filepath.Join(root, ".mnemo", "events.sqlite") }
 
 func absoluteRoot(root string) (string, error) {
 	if strings.TrimSpace(root) == "" {
@@ -154,16 +154,16 @@ func Init(ctx context.Context, root string) (model.Project, error) {
 	if err != nil {
 		return model.Project{}, err
 	}
-	dir := filepath.Join(root, ".atel")
+	dir := filepath.Join(root, ".mnemo")
 	if err := os.Mkdir(dir, 0700); err != nil && !errors.Is(err, os.ErrExist) {
-		return model.Project{}, fmt.Errorf("create atel directory: %w", err)
+		return model.Project{}, fmt.Errorf("create mnemo directory: %w", err)
 	}
 	info, err := os.Lstat(dir)
 	if err != nil {
-		return model.Project{}, fmt.Errorf("inspect atel directory: %w", err)
+		return model.Project{}, fmt.Errorf("inspect mnemo directory: %w", err)
 	}
 	if !info.IsDir() || info.Mode()&os.ModeSymlink != 0 {
-		return model.Project{}, fmt.Errorf("atel path is not a directory: %w", model.ErrInvalid)
+		return model.Project{}, fmt.Errorf("mnemo path is not a directory: %w", model.ErrInvalid)
 	}
 	path := databasePath(root)
 	file, err := os.OpenFile(path, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
@@ -223,7 +223,7 @@ func Init(ctx context.Context, root string) (model.Project, error) {
 		return model.Project{}, err
 	}
 	if err := os.Chmod(dir, 0700); err != nil {
-		return model.Project{}, fmt.Errorf("protect atel directory: %w", err)
+		return model.Project{}, fmt.Errorf("protect mnemo directory: %w", err)
 	}
 	if err := os.Chmod(path, 0600); err != nil {
 		return model.Project{}, fmt.Errorf("protect database file: %w", err)
@@ -253,7 +253,7 @@ func Discover(start string) (string, error) {
 		}
 		parent := filepath.Dir(root)
 		if parent == root {
-			return "", fmt.Errorf("discover atel project: %w", model.ErrNotFound)
+			return "", fmt.Errorf("discover mnemo project: %w", model.ErrNotFound)
 		}
 		root = parent
 	}
@@ -265,15 +265,15 @@ func Open(ctx context.Context, root string, writable bool) (*Store, error) {
 	if err != nil {
 		return nil, err
 	}
-	info, err := os.Lstat(filepath.Join(root, ".atel"))
+	info, err := os.Lstat(filepath.Join(root, ".mnemo"))
 	if errors.Is(err, os.ErrNotExist) {
-		return nil, fmt.Errorf("project atel directory: %w", model.ErrNotFound)
+		return nil, fmt.Errorf("project mnemo directory: %w", model.ErrNotFound)
 	}
 	if err != nil {
-		return nil, fmt.Errorf("inspect atel directory: %w", err)
+		return nil, fmt.Errorf("inspect mnemo directory: %w", err)
 	}
 	if !info.IsDir() || info.Mode()&os.ModeSymlink != 0 {
-		return nil, fmt.Errorf("atel path is not a directory: %w", model.ErrInvalid)
+		return nil, fmt.Errorf("mnemo path is not a directory: %w", model.ErrInvalid)
 	}
 	path := databasePath(root)
 	if err := checkDatabaseFile(path); err != nil {

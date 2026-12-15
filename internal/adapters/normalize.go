@@ -5,7 +5,7 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/grahamhelton/atel/internal/model"
+	"github.com/zencefilefendi/mnemosyne/internal/model"
 )
 
 // Normalize indexes only explicit producer metadata. The unmodified JSON remains

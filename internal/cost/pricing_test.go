@@ -14,7 +14,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/grahamhelton/atel/internal/model"
+	"github.com/zencefilefendi/mnemosyne/internal/model"
 )
 
 func pricingString(value string) *string { return &value }

@@ -1,7 +1,7 @@
 // Package cost derives auditable model-usage estimates from captured evidence.
 package cost
 
-import "github.com/grahamhelton/atel/internal/model"
+import "github.com/zencefilefendi/mnemosyne/internal/model"
 
 const AccountingVersion = "2"
 

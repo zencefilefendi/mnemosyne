@@ -8,8 +8,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/grahamhelton/atel/internal/model"
-	"github.com/grahamhelton/atel/internal/projectreport"
+	"github.com/zencefilefendi/mnemosyne/internal/model"
+	"github.com/zencefilefendi/mnemosyne/internal/projectreport"
 )
 
 func projectUsage(t *testing.T, root, session, response string, input, cached, output int) model.Receipt {
@@ -89,7 +89,7 @@ func TestProjectReportStandardCostPerFindingAndGenericProjectIsolation(t *testin
 func TestProjectReportUnknownAndZeroOutcomesAndReadOnlyHelp(t *testing.T) {
 	root := t.TempDir()
 	mustInvoke(t, root, "", "report", "--help")
-	if _, err := os.Stat(filepath.Join(root, ".atel")); !os.IsNotExist(err) {
+	if _, err := os.Stat(filepath.Join(root, ".mnemo")); !os.IsNotExist(err) {
 		t.Fatal("help initialized capture state")
 	}
 	if code, out, _ := invoke(t, root, "", "--json", "report"); code != 4 || out != "" {

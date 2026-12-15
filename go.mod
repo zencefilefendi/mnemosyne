@@ -1,4 +1,4 @@
-module github.com/grahamhelton/atel
+module github.com/zencefilefendi/mnemosyne
 
 go 1.25.8
 

@@ -10,9 +10,9 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/grahamhelton/atel/internal/cost"
-	"github.com/grahamhelton/atel/internal/model"
-	"github.com/grahamhelton/atel/internal/store"
+	"github.com/zencefilefendi/mnemosyne/internal/cost"
+	"github.com/zencefilefendi/mnemosyne/internal/model"
+	"github.com/zencefilefendi/mnemosyne/internal/store"
 )
 
 const costUsage = `{"input":100,"cacheRead":50,"cacheWrite":0,"output":10,"reasoningTokens":3,"totalTokens":160}`
@@ -356,7 +356,7 @@ func TestCostSnapshotBoundUsesGlobalWatermarkBeforeReconciliation(t *testing.T) 
 func TestCostMoreThanTenThousandEventsAreNotTruncated(t *testing.T) {
 	ctx, root, s := project(t)
 	first := actionEvent(t, ctx, s, "omp", "execution", costMessage("", costUsage))
-	db, err := sql.Open("sqlite", filepath.Join(root, ".atel", "events.sqlite"))
+	db, err := sql.Open("sqlite", filepath.Join(root, ".mnemo", "events.sqlite"))
 	if err != nil {
 		t.Fatal(err)
 	}

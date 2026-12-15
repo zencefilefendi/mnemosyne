@@ -7,15 +7,15 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/grahamhelton/atel/internal/cost"
-	"github.com/grahamhelton/atel/internal/model"
-	"github.com/grahamhelton/atel/internal/scopes"
+	"github.com/zencefilefendi/mnemosyne/internal/cost"
+	"github.com/zencefilefendi/mnemosyne/internal/model"
+	"github.com/zencefilefendi/mnemosyne/internal/scopes"
 )
 
 func fixture(t *testing.T) (string, scopes.Manifest) {
 	t.Helper()
 	root := t.TempDir()
-	if err := os.Mkdir(filepath.Join(root, ".atel"), 0700); err != nil {
+	if err := os.Mkdir(filepath.Join(root, ".mnemo"), 0700); err != nil {
 		t.Fatal(err)
 	}
 	catalog, err := cost.LoadCatalog("")
@@ -46,7 +46,7 @@ func TestScopeNamesNeverOverwriteAndAreProjectBound(t *testing.T) {
 	if _, err := scopes.Load(root, m.Name, "another-project"); !errors.Is(err, model.ErrConflict) {
 		t.Fatalf("scope crossed project: %v", err)
 	}
-	if info, err := os.Stat(filepath.Join(root, ".atel", "scopes", m.Name+".json")); err != nil || info.Mode().Perm() != 0600 {
+	if info, err := os.Stat(filepath.Join(root, ".mnemo", "scopes", m.Name+".json")); err != nil || info.Mode().Perm() != 0600 {
 		t.Fatalf("scope permissions: %v %v", info, err)
 	}
 }
@@ -59,7 +59,7 @@ func TestScopeInvalidNamesAndVersionsDoNotPublish(t *testing.T) {
 			if _, err := scopes.Save(root, m); !errors.Is(err, model.ErrInvalid) {
 				t.Fatalf("unsafe scope name accepted: %v", err)
 			}
-			if _, err := os.Stat(filepath.Join(root, ".atel", "scopes")); !os.IsNotExist(err) {
+			if _, err := os.Stat(filepath.Join(root, ".mnemo", "scopes")); !os.IsNotExist(err) {
 				t.Fatal("invalid input created state")
 			}
 		})
@@ -117,7 +117,7 @@ func TestScopeListIsReadOnlyAndPaginated(t *testing.T) {
 	if err != nil || len(rows) != 0 {
 		t.Fatal(rows, err)
 	}
-	if _, err := os.Stat(filepath.Join(root, ".atel", "scopes")); !os.IsNotExist(err) {
+	if _, err := os.Stat(filepath.Join(root, ".mnemo", "scopes")); !os.IsNotExist(err) {
 		t.Fatal("list created scope directory")
 	}
 	for _, name := range []string{"b", "a", "c"} {

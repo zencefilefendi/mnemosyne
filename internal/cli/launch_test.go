@@ -5,8 +5,8 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"github.com/grahamhelton/atel/internal/model"
-	"github.com/grahamhelton/atel/internal/store"
+	"github.com/zencefilefendi/mnemosyne/internal/model"
+	"github.com/zencefilefendi/mnemosyne/internal/store"
 	"io"
 	"os"
 	"path/filepath"
@@ -17,7 +17,7 @@ import (
 func launchHarness(t *testing.T, name, output string) string {
 	t.Helper()
 	path := filepath.Join(t.TempDir(), name)
-	script := "#!/bin/sh\nif [ \"$1\" = \"--version\" ]; then printf 'test harness\\n'; exit 0; fi\ncat <<'ATEL_TEST_EVENTS'\n" + output + "ATEL_TEST_EVENTS\n"
+	script := "#!/bin/sh\nif [ \"$1\" = \"--version\" ]; then printf 'test harness\\n'; exit 0; fi\ncat <<'MNEMO_TEST_EVENTS'\n" + output + "MNEMO_TEST_EVENTS\n"
 	if err := os.WriteFile(path, []byte(script), 0700); err != nil {
 		t.Fatal(err)
 	}
@@ -152,7 +152,7 @@ func TestRunSetupConflictDoesNotCreateExecution(t *testing.T) {
 	if err := os.MkdirAll(dir, 0700); err != nil {
 		t.Fatal(err)
 	}
-	path := filepath.Join(dir, "atel.ts")
+	path := filepath.Join(dir, "mnemo.ts")
 	original := "// user-owned extension\n"
 	if err := os.WriteFile(path, []byte(original), 0600); err != nil {
 		t.Fatal(err)
@@ -176,7 +176,7 @@ func TestRunProcessStartFailureFinalizesWithoutExitCode(t *testing.T) {
 	root := t.TempDir()
 	mustInvoke(t, root, "", "init")
 	bin := filepath.Join(t.TempDir(), "codex")
-	if err := os.WriteFile(bin, []byte("#!/nonexistent/atel-test-interpreter\n"), 0700); err != nil {
+	if err := os.WriteFile(bin, []byte("#!/nonexistent/mnemo-test-interpreter\n"), 0700); err != nil {
 		t.Fatal(err)
 	}
 	code, out, stderr := invoke(t, root, "", "run", "--", bin, "exec", "--json")

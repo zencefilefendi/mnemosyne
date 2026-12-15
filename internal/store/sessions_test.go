@@ -4,7 +4,7 @@ import (
 	"errors"
 	"testing"
 
-	"github.com/grahamhelton/atel/internal/model"
+	"github.com/zencefilefendi/mnemosyne/internal/model"
 )
 
 func TestSessionsCursorPreservesTiesAndIgnoresNewerInsertions(t *testing.T) {

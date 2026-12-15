@@ -7,7 +7,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/grahamhelton/atel/internal/cost"
+	"github.com/zencefilefendi/mnemosyne/internal/cost"
 )
 
 func (a *App) cost(ctx context.Context, args []string) error {

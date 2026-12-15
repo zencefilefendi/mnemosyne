@@ -6,9 +6,9 @@ import (
 	"errors"
 	"flag"
 	"fmt"
-	"github.com/grahamhelton/atel/internal/adapters"
-	"github.com/grahamhelton/atel/internal/model"
-	"github.com/grahamhelton/atel/internal/store"
+	"github.com/zencefilefendi/mnemosyne/internal/adapters"
+	"github.com/zencefilefendi/mnemosyne/internal/model"
+	"github.com/zencefilefendi/mnemosyne/internal/store"
 	"io"
 	"os"
 	"path/filepath"
@@ -36,7 +36,7 @@ func Run(args []string, in io.Reader, out, stderr io.Writer, version string) int
 	if err == nil {
 		return code
 	}
-	fmt.Fprintln(stderr, "atel:", terminalText(err.Error(), false))
+	fmt.Fprintln(stderr, "mnemo:", terminalText(err.Error(), false))
 	var u usageError
 	switch {
 	case errors.As(err, &u), errors.Is(err, model.ErrInvalid):
@@ -64,8 +64,8 @@ func parse(f *flag.FlagSet, args []string) error {
 }
 
 func (a *App) execute(ctx context.Context, args []string) (int, error) {
-	f := a.flags("atel")
-	f.StringVar(&a.project, "project", os.Getenv("ATEL_PROJECT"), "project directory")
+	f := a.flags("mnemo")
+	f.StringVar(&a.project, "project", os.Getenv("MNEMO_PROJECT"), "project directory")
 	f.BoolVar(&a.json, "json", false, "structured result")
 	help := f.Bool("help", false, "help")
 	if err := parse(f, args); err != nil {
@@ -95,7 +95,7 @@ func (a *App) execute(ctx context.Context, args []string) (int, error) {
 		if len(args) != 0 {
 			return 0, usage("version takes no arguments")
 		}
-		return 0, a.print(map[string]string{"version": a.version}, "atel "+terminalText(a.version, false)+"\n")
+		return 0, a.print(map[string]string{"version": a.version}, "mnemo "+terminalText(a.version, false)+"\n")
 	case "skill":
 		text := skillText
 		if len(args) == 1 && args[0] == "analyst" {
@@ -142,7 +142,7 @@ func (a *App) execute(ctx context.Context, args []string) (int, error) {
 	case "session":
 		return 0, a.sessionEnd(ctx, args)
 	default:
-		return 0, usage("unknown command %q (see atel --help)", command)
+		return 0, usage("unknown command %q (see mnemo --help)", command)
 	}
 }
 
@@ -181,7 +181,7 @@ func (a *App) open(ctx context.Context, write bool) (*store.Store, error) {
 	return store.Open(ctx, root, write)
 }
 
-const piCaptureNotice = "Pi records user prompts, tool arguments and results, and model usage by default. These can contain secrets. Set ATEL_PI_TOOLS=0 before starting Pi for metadata only, or ATEL_PI_PROMPTS=0 or ATEL_PI_USAGE=0 to omit those events.\n"
+const piCaptureNotice = "Pi records user prompts, tool arguments and results, and model usage by default. These can contain secrets. Set MNEMO_PI_TOOLS=0 before starting Pi for metadata only, or MNEMO_PI_PROMPTS=0 or MNEMO_PI_USAGE=0 to omit those events.\n"
 
 func (a *App) init(ctx context.Context, args []string) error {
 	f := a.flags("init")
@@ -267,7 +267,7 @@ func (a *App) attach(ctx context.Context, args []string) error {
 		text += piCaptureNotice
 	}
 	if args[0] == "codex" {
-		text += "In Codex, use /hooks to review and trust atel hooks. Configuration alone does not prove capture.\n"
+		text += "In Codex, use /hooks to review and trust mnemo hooks. Configuration alone does not prove capture.\n"
 	}
 	return a.print(map[string]string{"harness": args[0], "path": path, "state": "configured"}, text)
 }
@@ -275,7 +275,7 @@ func (a *App) attach(ctx context.Context, args []string) error {
 func (a *App) ingest(ctx context.Context, args []string) error {
 	f := a.flags("ingest")
 	harness := f.String("harness", "", "source harness")
-	session := f.String("session", os.Getenv("ATEL_SESSION_ID"), "capture execution ID")
+	session := f.String("session", os.Getenv("MNEMO_SESSION_ID"), "capture execution ID")
 	source := f.String("source-session", "", "source conversation ID")
 	cwd := f.String("cwd", "", "source working directory")
 	agent := f.String("agent", "", "source agent ID")
@@ -360,7 +360,7 @@ func (a *App) hook(ctx context.Context, args []string) error {
 		return err
 	}
 	defer s.Close()
-	capture := os.Getenv("ATEL_SESSION_ID")
+	capture := os.Getenv("MNEMO_SESSION_ID")
 	if capture == "" {
 		var fields struct {
 			Source string `json:"source"`

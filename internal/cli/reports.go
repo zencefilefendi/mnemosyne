@@ -7,8 +7,8 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/grahamhelton/atel/internal/cost"
-	"github.com/grahamhelton/atel/internal/report"
+	"github.com/zencefilefendi/mnemosyne/internal/cost"
+	"github.com/zencefilefendi/mnemosyne/internal/report"
 )
 
 func flagProvided(f *flag.FlagSet, name string) bool {
@@ -105,8 +105,8 @@ func (a *App) summary(ctx context.Context, args []string) error {
 			writeActionEvidence(&b, "Evidence", &observation.Evidence[i])
 		}
 	}
-	fmt.Fprintf(&b, "  Drill down: %s\n", terminalText("atel timeline --session "+reportShellArg(q.SessionID)+" --through "+strconv.FormatInt(snapshot.ThroughSequence, 10), false))
-	fmt.Fprintf(&b, "  Action detail: atel action ACTION_ID; full payload: %s\n", terminalText("atel events --session "+reportShellArg(q.SessionID), false))
+	fmt.Fprintf(&b, "  Drill down: %s\n", terminalText("mnemo timeline --session "+reportShellArg(q.SessionID)+" --through "+strconv.FormatInt(snapshot.ThroughSequence, 10), false))
+	fmt.Fprintf(&b, "  Action detail: mnemo action ACTION_ID; full payload: %s\n", terminalText("mnemo events --session "+reportShellArg(q.SessionID), false))
 	b.WriteString("Unsupported event types (counted, not interpreted):\n")
 	for _, unsupported := range snapshot.Unsupported {
 		fmt.Fprintf(&b, "  %s: %d\n", terminalText(unsupported.Type, false), unsupported.Count)

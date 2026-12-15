@@ -7,11 +7,11 @@ import (
 	"strings"
 	"time"
 
-	"github.com/grahamhelton/atel/internal/cost"
-	"github.com/grahamhelton/atel/internal/model"
-	"github.com/grahamhelton/atel/internal/outcomes"
-	"github.com/grahamhelton/atel/internal/projectreport"
-	"github.com/grahamhelton/atel/internal/scopes"
+	"github.com/zencefilefendi/mnemosyne/internal/cost"
+	"github.com/zencefilefendi/mnemosyne/internal/model"
+	"github.com/zencefilefendi/mnemosyne/internal/outcomes"
+	"github.com/zencefilefendi/mnemosyne/internal/projectreport"
+	"github.com/zencefilefendi/mnemosyne/internal/scopes"
 )
 
 type executionFlags []string

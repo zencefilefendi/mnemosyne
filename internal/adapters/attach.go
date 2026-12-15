@@ -10,7 +10,7 @@ import (
 	"path/filepath"
 	"strings"
 
-	"github.com/grahamhelton/atel/internal/model"
+	"github.com/zencefilefendi/mnemosyne/internal/model"
 )
 
 //go:embed omp.ts
@@ -19,7 +19,7 @@ var ompSource []byte
 //go:embed pi.ts
 var piSource []byte
 
-const hookMarker = ": atel-adapter=1; "
+const hookMarker = ": mnemo-adapter=1; "
 
 var codexEvents = []string{
 	"SessionStart", "SessionEnd", "UserPromptSubmit", "PreToolUse", "PermissionRequest",
@@ -47,12 +47,12 @@ func Attach(root, harness, executable string) (string, error) {
 		if err := ensureLocalDir(root, dir, "extensions"); err != nil {
 			return "", err
 		}
-		path := filepath.Join(root, dir, "extensions", "atel.ts")
+		path := filepath.Join(root, dir, "extensions", "mnemo.ts")
 		existing, err := readLocal(path)
 		if err != nil {
 			return "", err
 		}
-		if existing != nil && !bytes.HasPrefix(existing, []byte("// atel-adapter=1\n")) {
+		if existing != nil && !bytes.HasPrefix(existing, []byte("// mnemo-adapter=1\n")) {
 			return "", fmt.Errorf("%w: refusing to replace unowned extension %s", model.ErrConflict, path)
 		}
 		projectJSON, _ := json.Marshal(root)
@@ -61,8 +61,8 @@ func Attach(root, harness, executable string) (string, error) {
 		if harness == "pi" {
 			template = piSource
 		}
-		source := bytes.Replace(template, []byte(`const attachedProject = ""; // atel-project`), []byte("const attachedProject = "+string(projectJSON)+"; // atel-project"), 1)
-		source = bytes.Replace(source, []byte(`const attachedExecutable = "atel"; // atel-executable`), []byte("const attachedExecutable = "+string(executableJSON)+"; // atel-executable"), 1)
+		source := bytes.Replace(template, []byte(`const attachedProject = ""; // mnemo-project`), []byte("const attachedProject = "+string(projectJSON)+"; // mnemo-project"), 1)
+		source = bytes.Replace(source, []byte(`const attachedExecutable = "mnemo"; // mnemo-executable`), []byte("const attachedExecutable = "+string(executableJSON)+"; // mnemo-executable"), 1)
 		if !bytes.Equal(existing, source) {
 			if err := replaceFile(path, source); err != nil {
 				return "", err
@@ -85,8 +85,8 @@ func Attach(root, harness, executable string) (string, error) {
 		// Create the pending receipt before invoking the recorder: a missing
 		// executable or a hook killed at its deadline must remain incomplete.
 		command := hookMarker + `pending=
-if [ -n "${ATEL_CAPTURE_STATUS_DIR:-}" ]; then
-  pending=$(mktemp "${ATEL_CAPTURE_STATUS_DIR}/codex.XXXXXXXXXX") || exit 1
+if [ -n "${MNEMO_CAPTURE_STATUS_DIR:-}" ]; then
+  pending=$(mktemp "${MNEMO_CAPTURE_STATUS_DIR}/codex.XXXXXXXXXX") || exit 1
 fi
 ` + shellQuote(executable) + " --project " + shellQuote(root) + ` hook codex
 status=$?
@@ -143,12 +143,12 @@ func InstallPiAuto(executable string) (string, error) {
 	if err := ensureLocalDir(dir, "extensions"); err != nil {
 		return "", err
 	}
-	path := filepath.Join(dir, "extensions", "atel-auto.ts")
+	path := filepath.Join(dir, "extensions", "mnemo-auto.ts")
 	data, err := readLocal(path)
 	if err != nil {
 		return "", err
 	}
-	const marker = "// atel-pi-auto=1\n"
+	const marker = "// mnemo-pi-auto=1\n"
 	if data != nil && !bytes.HasPrefix(data, []byte(marker)) {
 		return "", fmt.Errorf("%w: refusing to replace %s", model.ErrConflict, path)
 	}
@@ -156,7 +156,7 @@ func InstallPiAuto(executable string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	source := append([]byte(marker), bytes.Replace(piSource, []byte(`const attachedExecutable = "atel";`), []byte("const attachedExecutable = "+string(bin)+";"), 1)...)
+	source := append([]byte(marker), bytes.Replace(piSource, []byte(`const attachedExecutable = "mnemo";`), []byte("const attachedExecutable = "+string(bin)+";"), 1)...)
 	if !bytes.Equal(data, source) {
 		err = replaceFile(path, source)
 	}
@@ -173,7 +173,7 @@ func Inspect(root, harness string) (map[string]any, error) {
 	switch harness {
 	case "omp", "pi":
 		dir := "." + harness
-		path := filepath.Join(root, dir, "extensions", "atel.ts")
+		path := filepath.Join(root, dir, "extensions", "mnemo.ts")
 		if err := inspectLocalParents(root, dir, "extensions"); err != nil {
 			return nil, err
 		}
@@ -182,7 +182,7 @@ func Inspect(root, harness string) (map[string]any, error) {
 		if err != nil {
 			return nil, err
 		}
-		result["configured"] = bytes.HasPrefix(data, []byte("// atel-adapter=1\n"))
+		result["configured"] = bytes.HasPrefix(data, []byte("// mnemo-adapter=1\n"))
 		result["discovery"] = "project cwd/" + dir + "/extensions; use explicit --extension for descendant launches"
 		if harness == "pi" {
 			result["trust_required"] = true
@@ -405,7 +405,7 @@ func readLocal(path string) ([]byte, error) {
 }
 
 func replaceFile(path string, data []byte) error {
-	file, err := os.CreateTemp(filepath.Dir(path), ".atel-*")
+	file, err := os.CreateTemp(filepath.Dir(path), ".mnemo-*")
 	if err != nil {
 		return err
 	}

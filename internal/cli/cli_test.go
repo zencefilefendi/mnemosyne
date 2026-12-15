@@ -3,7 +3,7 @@ package cli
 import (
 	"bytes"
 	"encoding/json"
-	"github.com/grahamhelton/atel/internal/model"
+	"github.com/zencefilefendi/mnemosyne/internal/model"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -28,7 +28,7 @@ func mustInvoke(t *testing.T, root, input string, args ...string) string {
 }
 
 func TestCodexHookIsSilentAndSeparatesResumedExecutions(t *testing.T) {
-	t.Setenv("ATEL_SESSION_ID", "")
+	t.Setenv("MNEMO_SESSION_ID", "")
 	root := t.TempDir()
 	mustInvoke(t, root, "", "init")
 	hook := func(raw string) {
@@ -90,7 +90,7 @@ func TestReadsDoNotInitializeMissingProjects(t *testing.T) {
 			t.Fatalf("%v: code=%d stdout=%q", args, code, out)
 		}
 	}
-	if _, err := os.Stat(filepath.Join(root, ".atel")); !os.IsNotExist(err) {
+	if _, err := os.Stat(filepath.Join(root, ".mnemo")); !os.IsNotExist(err) {
 		t.Fatalf("read created state: %v", err)
 	}
 	for _, cmd := range []string{"init", "attach", "run", "ingest", "hook", "sessions", "show", "events", "doctor", "backup", "session", "version", "skill"} {

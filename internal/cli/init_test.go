@@ -24,7 +24,7 @@ func TestGuidedInit(t *testing.T) {
 	if strings.Contains(text, "\x1b") {
 		t.Fatal("redirected init output contains ANSI escapes")
 	}
-	for _, want := range []string{"pi, omp, codex", "Warning: Recordings are not redacted and may contain secrets.", "Next steps", "/hooks", "atel sessions"} {
+	for _, want := range []string{"pi, omp, codex", "Warning: Recordings are not redacted and may contain secrets.", "Next steps", "/hooks", "mnemo sessions"} {
 		if !strings.Contains(text, want) {
 			t.Fatalf("missing %q: %s", want, text)
 		}
@@ -37,10 +37,10 @@ func TestGuidedInit(t *testing.T) {
 	if err := json.Unmarshal([]byte(out), &result); err != nil || result.ID == "" || len(result.Agents) != 3 {
 		t.Fatal(out, err)
 	}
-	if b, err := os.ReadFile(ignore); err != nil || string(b) != "build/\n.atel/\n" {
+	if b, err := os.ReadFile(ignore); err != nil || string(b) != "build/\n.mnemo/\n" {
 		t.Fatal(string(b), err)
 	}
-	for _, path := range []string{".pi/extensions/atel.ts", ".omp/extensions/atel.ts", ".codex/hooks.json", ".agents/skills/atel/SKILL.md"} {
+	for _, path := range []string{".pi/extensions/mnemo.ts", ".omp/extensions/mnemo.ts", ".codex/hooks.json", ".agents/skills/mnemo/SKILL.md"} {
 		if _, err := os.Stat(filepath.Join(root, path)); err != nil {
 			t.Fatal(err)
 		}
@@ -51,13 +51,13 @@ func TestInitStorageOnlyAndSkillConflict(t *testing.T) {
 	root := t.TempDir()
 	t.Setenv("PATH", t.TempDir())
 	mustInvoke(t, root, "", "init", "--storage-only")
-	if entries, err := os.ReadDir(root); err != nil || len(entries) != 1 || entries[0].Name() != ".atel" {
+	if entries, err := os.ReadDir(root); err != nil || len(entries) != 1 || entries[0].Name() != ".mnemo" {
 		t.Fatal(entries, err)
 	}
 	if out := mustInvoke(t, root, "", "init"); !strings.Contains(out, "No supported agents") {
 		t.Fatal(out)
 	}
-	path := filepath.Join(root, ".agents/skills/atel/SKILL.md")
+	path := filepath.Join(root, ".agents/skills/mnemo/SKILL.md")
 	if err := os.WriteFile(path, []byte("custom"), 0600); err != nil {
 		t.Fatal(err)
 	}

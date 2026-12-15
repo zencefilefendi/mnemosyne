@@ -8,20 +8,20 @@ import (
 	"path/filepath"
 	"strings"
 
-	"github.com/grahamhelton/atel/internal/model"
+	"github.com/zencefilefendi/mnemosyne/internal/model"
 )
 
-const skillPath = ".agents/skills/atel/SKILL.md"
+const skillPath = ".agents/skills/mnemo/SKILL.md"
 const skillStub = `---
-name: atel
-description: Review local agent sessions, investigate tool failures, and inspect usage and costs with atel.
+name: mnemo
+description: Review local agent sessions, investigate tool failures, and inspect usage and costs with mnemo.
 metadata:
-  atel-stub: "1"
+  mnemo-stub: "1"
 ---
-<!-- Managed by atel init. -->
+<!-- Managed by mnemo init. -->
 
-Run ` + "`atel skill`" + ` and follow the guide for the installed version.
-For an explicitly requested analysis of agent behavior, also run ` + "`atel skill analyst`" + `.
+Run ` + "`mnemo skill`" + ` and follow the guide for the installed version.
+For an explicitly requested analysis of agent behavior, also run ` + "`mnemo skill analyst`" + `.
 `
 
 type SetupResult struct {
@@ -42,7 +42,7 @@ func PrepareProject(root string) error {
 	}
 	for _, line := range strings.Split(string(data), "\n") {
 		switch strings.TrimSuffix(line, "\r") {
-		case ".atel/", "/.atel/":
+		case ".mnemo/", "/.mnemo/":
 			return nil
 		}
 	}
@@ -50,7 +50,7 @@ func PrepareProject(root string) error {
 	if bytes.Contains(data, []byte("\r\n")) {
 		newline = "\r\n"
 	}
-	addition := ".atel/" + newline
+	addition := ".mnemo/" + newline
 	if len(data) > 0 && data[len(data)-1] != '\n' {
 		addition = newline + addition
 	}
@@ -71,7 +71,7 @@ func SetupProject(root, bin string) (SetupResult, error) {
 	if err != nil {
 		return result, err
 	}
-	if err := ensureLocalDir(root, ".agents", "skills", "atel"); err != nil {
+	if err := ensureLocalDir(root, ".agents", "skills", "mnemo"); err != nil {
 		return result, err
 	}
 	path := filepath.Join(root, skillPath)
@@ -91,7 +91,7 @@ func SetupProject(root, bin string) (SetupResult, error) {
 			continue
 		}
 		if _, err := Attach(root, name, bin); err != nil {
-			return result, fmt.Errorf("configure %s: %w (resolve the conflict and rerun atel init)", name, err)
+			return result, fmt.Errorf("configure %s: %w (resolve the conflict and rerun mnemo init)", name, err)
 		}
 		result.Agents = append(result.Agents, name)
 	}

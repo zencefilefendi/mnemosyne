@@ -6,9 +6,9 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"github.com/grahamhelton/atel/internal/adapters"
-	"github.com/grahamhelton/atel/internal/model"
-	"github.com/grahamhelton/atel/internal/store"
+	"github.com/zencefilefendi/mnemosyne/internal/adapters"
+	"github.com/zencefilefendi/mnemosyne/internal/model"
+	"github.com/zencefilefendi/mnemosyne/internal/store"
 	"io"
 	"os"
 	"os/exec"
@@ -58,14 +58,14 @@ func (a *App) launch(ctx context.Context, args []string) (int, error) {
 		session.HarnessVersion = strings.TrimSpace(string(reported))
 	}
 	cancelVersion()
-	atelBin, err := executable()
+	mnemoBin, err := executable()
 	if err != nil {
 		return 0, err
 	}
 	stream := name == "codex" && len(args) > 1 && args[1] == "exec" && contains(args[2:], "--json")
 	childArgs := append([]string(nil), args[1:]...)
 	if !stream {
-		path, err := adapters.Attach(project.Root, name, atelBin)
+		path, err := adapters.Attach(project.Root, name, mnemoBin)
 		if err != nil {
 			return 0, err
 		}
@@ -73,7 +73,7 @@ func (a *App) launch(ctx context.Context, args []string) (int, error) {
 			childArgs = append([]string{"--extension", path}, childArgs...)
 		}
 		if name == "codex" {
-			fmt.Fprintln(a.err, "atel: Codex hooks must be trusted in /hooks; configuration alone does not guarantee capture.")
+			fmt.Fprintln(a.err, "mnemo: Codex hooks must be trusted in /hooks; configuration alone does not guarantee capture.")
 		}
 	}
 	captureMode := "native hooks"
@@ -92,7 +92,7 @@ func (a *App) launch(ctx context.Context, args []string) (int, error) {
 	// Native handlers leave a pending receipt outside SQLite until the recorder
 	// acknowledges a commit. This survives recorder startup failures, hook
 	// timeouts, and extension errors that the harness catches and suppresses.
-	statusDir, err := os.MkdirTemp("", "atel-capture-")
+	statusDir, err := os.MkdirTemp("", "mnemo-capture-")
 	if err != nil {
 		return 0, fmt.Errorf("prepare capture acknowledgements: %w", err)
 	}
@@ -102,8 +102,8 @@ func (a *App) launch(ctx context.Context, args []string) (int, error) {
 	cmd.Stderr = a.err
 	// Do not leak an outer session's ID into this independently launched capture.
 	cmd.Env = withEnv(os.Environ(), map[string]string{
-		"ATEL_PROJECT": project.Root, "ATEL_SESSION_ID": session.ID,
-		"ATEL_BIN": atelBin, "ATEL_CAPTURE_STATUS_DIR": statusDir,
+		"MNEMO_PROJECT": project.Root, "MNEMO_SESSION_ID": session.ID,
+		"MNEMO_BIN": mnemoBin, "MNEMO_CAPTURE_STATUS_DIR": statusDir,
 	})
 	var stdout io.ReadCloser
 	if stream {
@@ -125,7 +125,7 @@ func (a *App) launch(ctx context.Context, args []string) (int, error) {
 		a.recordLaunchFailure(s, session, "capture_started", err)
 		return 0, err
 	}
-	fmt.Fprintf(a.err, "atel: session %s; database %s\n", terminalText(session.ID, false), terminalText(project.Database, false))
+	fmt.Fprintf(a.err, "mnemo: session %s; database %s\n", terminalText(session.ID, false), terminalText(project.Database, false))
 	if err := cmd.Start(); err != nil {
 		a.recordLaunchFailure(s, session, "process_start", err)
 		return 0, fmt.Errorf("start %s: %w", name, err)

@@ -13,8 +13,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/grahamhelton/atel/internal/model"
-	"github.com/grahamhelton/atel/internal/store"
+	"github.com/zencefilefendi/mnemosyne/internal/model"
+	"github.com/zencefilefendi/mnemosyne/internal/store"
 )
 
 func project(t testing.TB) (context.Context, string, *store.Store) {
@@ -92,7 +92,7 @@ func TestDurabilityAcrossReopen(t *testing.T) {
 	if err != nil || session.EventCount != 1 || session.EndedAt == "" || session.ExitCode == nil || *session.ExitCode != code {
 		t.Fatalf("session: %+v, %v", session, err)
 	}
-	for _, path := range []string{filepath.Join(root, ".atel"), p.Database} {
+	for _, path := range []string{filepath.Join(root, ".mnemo"), p.Database} {
 		info, err := os.Stat(path)
 		if err != nil {
 			t.Fatal(err)
@@ -158,8 +158,8 @@ func TestReadOnlyNeverCreatesMissingDatabase(t *testing.T) {
 			t.Fatalf("open missing (%v): %v", writable, err)
 		}
 	}
-	if _, err := os.Stat(filepath.Join(root, ".atel")); !errors.Is(err, os.ErrNotExist) {
-		t.Fatalf("read created atel directory: %v", err)
+	if _, err := os.Stat(filepath.Join(root, ".mnemo")); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("read created mnemo directory: %v", err)
 	}
 	if _, err := store.Discover(root); !errors.Is(err, model.ErrNotFound) {
 		t.Fatalf("discover missing: %v", err)
@@ -168,7 +168,7 @@ func TestReadOnlyNeverCreatesMissingDatabase(t *testing.T) {
 
 func TestReadOnlySeesLiveWALAndRejectsWrites(t *testing.T) {
 	ctx, root, writer := project(t)
-	before, err := os.ReadDir(filepath.Join(root, ".atel"))
+	before, err := os.ReadDir(filepath.Join(root, ".mnemo"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -190,7 +190,7 @@ func TestReadOnlySeesLiveWALAndRejectsWrites(t *testing.T) {
 	if err := reader.Check(ctx); err != nil {
 		t.Fatal(err)
 	}
-	after, err := os.ReadDir(filepath.Join(root, ".atel"))
+	after, err := os.ReadDir(filepath.Join(root, ".mnemo"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -339,7 +339,7 @@ func TestBackupSafetyAndStandaloneValidity(t *testing.T) {
 		t.Fatal(err)
 	}
 	root := t.TempDir()
-	dir := filepath.Join(root, ".atel")
+	dir := filepath.Join(root, ".mnemo")
 	if err := os.Mkdir(dir, 0700); err != nil {
 		t.Fatal(err)
 	}
@@ -512,14 +512,14 @@ func TestRejectSymlinkStorageWithoutChangingTargets(t *testing.T) {
 				t.Fatal(err)
 			}
 			if symlinkDirectory {
-				if err := os.Symlink(target, filepath.Join(root, ".atel")); err != nil {
+				if err := os.Symlink(target, filepath.Join(root, ".mnemo")); err != nil {
 					t.Fatal(err)
 				}
 			} else {
-				if err := os.Mkdir(filepath.Join(root, ".atel"), 0755); err != nil {
+				if err := os.Mkdir(filepath.Join(root, ".mnemo"), 0755); err != nil {
 					t.Fatal(err)
 				}
-				if err := os.Symlink(targetFile, filepath.Join(root, ".atel", "events.sqlite")); err != nil {
+				if err := os.Symlink(targetFile, filepath.Join(root, ".mnemo", "events.sqlite")); err != nil {
 					t.Fatal(err)
 				}
 			}
@@ -549,7 +549,7 @@ func TestRejectSymlinkStorageWithoutChangingTargets(t *testing.T) {
 func TestRejectUnrelatedDatabaseWithoutChmod(t *testing.T) {
 	ctx := context.Background()
 	root := t.TempDir()
-	dir := filepath.Join(root, ".atel")
+	dir := filepath.Join(root, ".mnemo")
 	if err := os.Mkdir(dir, 0755); err != nil {
 		t.Fatal(err)
 	}

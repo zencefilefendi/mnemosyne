@@ -1,0 +1,73 @@
+# Mnemosyne Yol Haritası
+
+## Kalite çıtaları (her değişiklik için)
+
+- Sıfır olay kaybı: recorder çökse, disk dolsa bile olay ya yazılır ya da yerel kuyrukta bekler.
+- Ajana gecikme yok: adaptör içi p99 < 2 ms.
+- Doğrulanabilir kanıt: her olay hash zincirinde; scope'lar imzalı.
+- Ölçek: 1M olayda `actions --search` < 100 ms, `summary` < 200 ms.
+- Kapı: `go test -race`, `go vet`, `staticcheck`, `govulncheck`, gofmt, Node adapter testleri, fuzz korpusu, benchmark regresyonu ≤ %10.
+
+## Başlangıç ölçümleri (2026-12-15, Apple Silicon)
+
+| Ölçüm | Değer |
+|---|---|
+| Ingest (süreç başına olay) | ~20 ms/olay |
+| `actions --search`, 100k olay | 6,4 s |
+| `summary`, 100k olay | 10,6 s |
+| `doctor`, 100k olay | 0,9 s |
+| Test kapsaması | store %84, cli %75, adapters %73, scopes %66, cost/outcomes %95 |
+
+## Kararlar
+
+- **Ad:** Mnemosyne; CLI `mnemo`, veri dizini `.mnemo/`, ortam değişkenleri `MNEMO_*`.
+- **Sır maskeleme varsayılan AÇIK** olacak (Faz 4). Ham kayıt yalnızca açık politika ile.
+  Maskelenen değerler proje anahtarlı HMAC parmak iziyle saklanır; eşitlik sorgulanabilir, değer geri çıkarılamaz.
+- Upstream `atel` ile veri uyumluluğu hedeflenmez; şema v2'den itibaren kendi göç zincirimiz.
+
+## Fazlar
+
+### Faz 0 — Altyapı ✅ (başlatıldı)
+- [x] Git, upstream taban commit'i, yeniden adlandırma
+- [x] CI: race, vet, staticcheck, govulncheck, gofmt, Node 24 adapter testleri (Linux + macOS)
+- [ ] Benchmark seti (`go test -bench`) + 100k/1M sentetik veri üreticisi
+- [ ] Fuzz hedefleri: `Normalize`, Codex hook çözümleme, outcomes JSON pointer, Codex JSONL akışı
+
+### Faz 3 — Claude Code adaptörü (öncelikli)
+- `.claude/settings.json` hook'ları: SessionStart, UserPromptSubmit, PreToolUse, PostToolUse,
+  Stop, SubagentStop, PreCompact, SessionEnd, Notification
+- `transcript_path` JSONL'den model kullanımı (token, cache read/write)
+- Anthropic fiyat kataloğu
+- Genel adaptör spesifikasyonu (Gemini CLI, opencode…)
+
+### Faz 1 — Depolama ve ölçek
+- Sürümlü migration çerçevesi; göç öncesi otomatik `VACUUM INTO` yedeği
+- `actions` tablosunun ingest sırasında artımlı materyalizasyonu (watermark semantiği korunarak)
+- İndeksler + eylem girdileri üzerinde FTS5
+
+### Faz 2 — Kayıpsız, bloklamayan ingest
+- Proje başına `mnemo` daemon (Unix socket), grup commit
+- Adaptörlerde fire-and-forget + daemon yoksa append-only yerel kuyruk (spool) ve yeniden oynatma
+- Hata enjeksiyonu testleri (kill -9, ENOSPC, yarım yazım)
+
+### Faz 4 — Güvenlik ve kanıt bütünlüğü
+- Maskeleme motoru (kural + entropi + bilinen anahtar formatları), `.mnemo/policy.toml`
+- Olay hash zinciri + `mnemo verify`; ed25519 imzalı scope/checkpoint
+- İsteğe bağlı payload şifreleme (age, anahtar Keychain'de); `mnemo prune` saklama politikası
+
+### Faz 5 — Analiz motoru
+- `mnemo loops`: tekrarlanan başarısız araç kullanımı
+- `mnemo patterns`: oturumlar arası tekrar eden eylem dizileri → deterministik araç önerileri
+- `mnemo targets`: komutlardan host/IP/URL/yol çıkarımı ve kapsam (rules of engagement) ihlali tespiti
+- `mnemo diff`: iki oturumun eylem bazında karşılaştırması
+- Kararlı SQL view'ları (`v_actions`, `v_usage`) resmi sorgu API'si olarak
+
+### Faz 6 — Arayüz ve dışa aktarma
+- `mnemo tui`, salt-okunur yerel web arayüzü
+- OpenTelemetry (GenAI semantic conventions) ve JSONL export
+
+### Faz 7 — Dağıtım
+- goreleaser, imzalı binary, SBOM, Homebrew tap, tekrarlanabilir build
+- Paket başına ≥ %85 kapsama
+
+Uygulama sırası: 0 → 3 → 1 → 2 → 4 → 5 → 6 → 7

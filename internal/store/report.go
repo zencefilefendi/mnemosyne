@@ -8,9 +8,9 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/grahamhelton/atel/internal/cost"
-	"github.com/grahamhelton/atel/internal/model"
-	"github.com/grahamhelton/atel/internal/report"
+	"github.com/zencefilefendi/mnemosyne/internal/cost"
+	"github.com/zencefilefendi/mnemosyne/internal/model"
+	"github.com/zencefilefendi/mnemosyne/internal/report"
 )
 
 // SessionReport projects metadata only from one SQLite read transaction. Mutable

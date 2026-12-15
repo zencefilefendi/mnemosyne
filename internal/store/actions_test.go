@@ -11,9 +11,9 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"github.com/grahamhelton/atel/internal/adapters"
-	"github.com/grahamhelton/atel/internal/model"
-	"github.com/grahamhelton/atel/internal/store"
+	"github.com/zencefilefendi/mnemosyne/internal/adapters"
+	"github.com/zencefilefendi/mnemosyne/internal/model"
+	"github.com/zencefilefendi/mnemosyne/internal/store"
 )
 
 func actionEvent(t *testing.T, ctx context.Context, s *store.Store, harness, session, raw string) model.Receipt {
@@ -46,7 +46,7 @@ func TestActionsNativeLifecycleReceiptTimesAndOriginalOutput(t *testing.T) {
 	end := actionEvent(t, ctx, s, "omp", "execution", `{"type":"tool_execution_end","toolCallId":"call|native","toolName":"bash","result":{"content":[{"type":"text","text":"original fastfetch output\nExit code: 0"}],"details":{"wallTimeMs":1114.6475409999985}},"isError":false}`)
 	// Deterministic recorder-receipt timestamps, deliberately distinct from
 	// proposal time and the producer's independently reported wall time.
-	db, err := sql.Open("sqlite", filepath.Join(root, ".atel", "events.sqlite"))
+	db, err := sql.Open("sqlite", filepath.Join(root, ".mnemo", "events.sqlite"))
 	if err != nil {
 		t.Fatal(err)
 	}

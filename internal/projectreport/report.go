@@ -6,9 +6,9 @@ import (
 	"fmt"
 	"math/big"
 
-	"github.com/grahamhelton/atel/internal/cost"
-	"github.com/grahamhelton/atel/internal/model"
-	"github.com/grahamhelton/atel/internal/outcomes"
+	"github.com/zencefilefendi/mnemosyne/internal/cost"
+	"github.com/zencefilefendi/mnemosyne/internal/model"
+	"github.com/zencefilefendi/mnemosyne/internal/outcomes"
 )
 
 type Options struct {
@@ -77,7 +77,7 @@ func Build(project model.Project, snapshot cost.Snapshot, catalog cost.Catalog, 
 		Outcomes: inventory, Average: []Average{}, AverageStatus: "outcome_inventory_not_supplied",
 		Limitations: []string{
 			"API-equivalent model cost is not subscription spend, a verified bill, or total operating cost.",
-			"Accepted outcomes are declarations in the selected artifact, not independent validation by atel.",
+			"Accepted outcomes are declarations in the selected artifact, not independent validation by mnemo.",
 			"The average includes shared research and unsuccessful work; it is not an individual outcome's measured cost.",
 			"Artifact membership must match the selected execution scope; unlinked outcomes cannot be scope-verified.",
 			"Linked work follows explicit artifact session/agent identifiers and captured descendants, not semantic or causal inference.",

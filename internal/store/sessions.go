@@ -10,7 +10,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/grahamhelton/atel/internal/model"
+	"github.com/zencefilefendi/mnemosyne/internal/model"
 )
 
 const sessionColumns = `s.id, s.harness, s.source_session_id, s.harness_version, s.adapter_version, s.working_directory, s.started_at, s.ended_at, s.exit_code, (SELECT count(*) FROM events e WHERE e.session_id = s.id)`

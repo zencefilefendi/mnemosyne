@@ -16,9 +16,9 @@ import (
 	"strings"
 	"time"
 
-	"github.com/grahamhelton/atel/internal/cost"
-	"github.com/grahamhelton/atel/internal/model"
-	"github.com/grahamhelton/atel/internal/outcomes"
+	"github.com/zencefilefendi/mnemosyne/internal/cost"
+	"github.com/zencefilefendi/mnemosyne/internal/model"
+	"github.com/zencefilefendi/mnemosyne/internal/outcomes"
 )
 
 const Version = 1
@@ -67,7 +67,7 @@ func validName(name string) bool {
 }
 
 func directory(root string, create bool) (string, error) {
-	state := filepath.Join(root, ".atel")
+	state := filepath.Join(root, ".mnemo")
 	info, err := os.Lstat(state)
 	if errors.Is(err, os.ErrNotExist) {
 		return "", fmt.Errorf("scope project state: %w", model.ErrNotFound)

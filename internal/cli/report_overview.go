@@ -7,8 +7,8 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/grahamhelton/atel/internal/cost"
-	"github.com/grahamhelton/atel/internal/projectreport"
+	"github.com/zencefilefendi/mnemosyne/internal/cost"
+	"github.com/zencefilefendi/mnemosyne/internal/projectreport"
 )
 
 type executionSpend struct {
@@ -119,7 +119,7 @@ func projectReportOverview(r projectreport.Report) string {
 	if withoutPrice > 0 {
 		fmt.Fprintf(&b, "\n%d executions have no priced usage.\n", withoutPrice)
 	}
-	b.WriteString("\nInspect work: atel summary EXECUTION_ID\nAccounting evidence: atel report --details\n")
+	b.WriteString("\nInspect work: mnemo summary EXECUTION_ID\nAccounting evidence: mnemo report --details\n")
 	return b.String()
 }
 
