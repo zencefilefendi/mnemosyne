@@ -1,6 +1,11 @@
 # Changelog
 
-## Unreleased
+## v0.2.1
+
+- Fix: the opencode plugin threw when it could not record, and opencode
+  awaits plugin hooks, so a recorder failure could fail the agent's tool
+  call. Capture failures are now reported on stderr and never reach the
+  agent (pending receipts still mark incomplete capture).
 
 - Gemini API standard text rates in the embedded catalog (Gemini 4, 3.x
   Flash/Flash-Lite/Pro with its 200k prompt tier, 2.5 Flash-Lite), copied

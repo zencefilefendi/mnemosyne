@@ -157,5 +157,8 @@ Uygulama sırası: 0 → 3 → 1 → 2 → 4 → 5 → 6 → 7 (0, 3, 2 tamam; 1
 - [x] Arayüz: Hatalar ve Aykırı yürütmeler sekmeleri; aykırılık puanında özellik ölçeği tabanı
 - [x] Gemini CLI adaptörü (sıralı çağrı eşleme, kayıt dosyasından kullanım, canlı hook teslimatı doğrulandı)
 - [x] opencode eklentisi (hata durumundan başarısızlıklar, opencode muhasebesiyle kullanım)
-- [ ] Gemini fiyatları kataloğa (resmî fiyat sayfasından, kaynaklı)
-- [ ] Proje maliyetini artımlı toplamlarla 1M'de de sabit süreye indirmek
+- [x] Gemini fiyatları kataloğa (resmî fiyat sayfasından, kaynak ve tarihle; 2027-01-01 değişikliği planlı)
+- [~] Proje maliyetini artımlı toplamlarla sabit süreye indirmek: **bilinçli olarak yapılmadı.** Fiyat seçimi rapor anında
+  (katalog, --pricing dosyası, değerleme zamanı, bağlam kademeleri) yapılıyor; doğru artımlı toplamlar her seçim için ayrı
+  önhesap gerektirir ve okuyucular veritabanını değiştirmez. Maliyet yanıt sayısıyla doğrusal (~4 µs/yanıt, 1M olayda ~0,8 s);
+  yürütme kapsamlı raporlar zaten hızlı.

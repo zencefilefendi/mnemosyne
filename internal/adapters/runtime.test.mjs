@@ -342,3 +342,17 @@ test('opencode records calls, failures from part state, prompts and usage, once 
   assert.deepEqual([r.usage.input, r.usage.output, r.usage.reasoning, r.usage.cache_read, r.usage.cache_write], [100, 50, 10, 5000, 200]);
   assert.equal(JSON.parse(r.reported_cost).total, 0.0123);
 });
+
+test('opencode capture failures never fail the hook', async () => {
+  const f = fixture('opencode-fail');
+  f.run('attach', 'opencode');
+  const { MnemoPlugin } = await import(pathToFileURL(join(f.cwd, '.opencode/plugins/mnemo.ts')).href);
+  const pending = join(root, 'oc-pending');
+  mkdirSync(pending);
+  process.env.MNEMO_CAPTURE_STATUS_DIR = pending;
+  let hooks;
+  try { hooks = await MnemoPlugin({ directory: f.cwd }); } finally { delete process.env.MNEMO_CAPTURE_STATUS_DIR; }
+  rmSync(join(f.cwd, '.mnemo'), { recursive: true, force: true }); // the recorder disappears
+  await hooks['tool.execute.before']({ tool: 'bash', sessionID: 's', callID: 'c' }, { args: { command: 'pwd' } });
+  assert.equal(readdirSync(pending).length, 1, 'the failed receipt stays pending for mnemo run');
+});

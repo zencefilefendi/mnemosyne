@@ -107,16 +107,20 @@ export const MnemoPlugin = async (ctx: Ctx) => {
   const seen = new Set<string>(); // results and usage already recorded
   const record = (sessionID: string, event: Record<string, unknown>) => {
     if (!sessionID) return;
-    const pending = statusDir && mkdtempSync(join(statusDir, "opencode-"));
+    // opencode awaits plugin hooks, and a hook that throws can fail the
+    // tool call itself: capture may fail, but it must never steer the agent.
+    // A failure is reported on stderr and, under mnemo run, stays visible as
+    // a pending receipt that makes the launcher report incomplete capture.
+    let pending: string | undefined;
     try {
+      if (statusDir) pending = mkdtempSync(join(statusDir, "opencode-"));
       spoolWrite(project, { harness: "opencode", session: execution(sessionID), source_session: sessionID, cwd: ctx.directory },
         JSON.stringify({ ...event, sessionID }));
-    } catch (error) {
+      if (pending) rmdirSync(pending);
+      kick(project, event.type === "session.deleted");
+    } catch {
       process.stderr.write(`mnemo: failed to record ${String(event.type)}\n`);
-      throw new Error(`mnemo: failed to record ${String(event.type)}`, { cause: error });
     }
-    if (pending) rmdirSync(pending);
-    kick(project, event.type === "session.deleted");
   };
   return {
     event: async ({ event }: { event: { type: string; properties: any } }) => {
