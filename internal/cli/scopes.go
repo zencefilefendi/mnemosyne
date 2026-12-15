@@ -88,7 +88,12 @@ func (a *App) scopeCreate(ctx context.Context, args []string) error {
 	if err != nil {
 		return err
 	}
-	m := scopes.Manifest{Version: scopes.Version, Name: f.Arg(0), ProjectID: project.ID, CreatedAt: time.Now().UTC().Format(time.RFC3339Nano), SessionIDs: snapshot.SessionIDs, ThroughSequence: snapshot.ThroughSequence, AccountingVersion: cost.AccountingVersion, PricingCatalog: catalog.Document, PricingHash: catalog.Hash, PricingAt: *pricingAt, Unit: *unit, Outcomes: inventory}
+	head, err := s.HeadAt(ctx, snapshot.ThroughSequence)
+	if err != nil {
+		return err
+	}
+	m := scopes.Manifest{Version: scopes.Version, Name: f.Arg(0), ProjectID: project.ID, CreatedAt: time.Now().UTC().Format(time.RFC3339Nano), SessionIDs: snapshot.SessionIDs, ThroughSequence: snapshot.ThroughSequence, AccountingVersion: cost.AccountingVersion, PricingCatalog: catalog.Document, PricingHash: catalog.Hash, PricingAt: *pricingAt, Unit: *unit, Outcomes: inventory,
+		TreeSize: head.Size, TreeRoot: head.RootHex()}
 	hash, err := scopes.Save(project.Root, m)
 	if err != nil {
 		return err

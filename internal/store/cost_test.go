@@ -369,6 +369,14 @@ func TestCostMoreThanTenThousandEventsAreNotTruncated(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// Cost rows are derived at ingest; give the bulk copies the row the
+	// recorder derives for an identical event (same payload, no turn markers).
+	_, err = db.ExecContext(ctx, `INSERT INTO cost_observations (sequence, session_id, generation, fields)
+ SELECT e.sequence, c.session_id, c.generation, c.fields FROM events e CROSS JOIN cost_observations c
+ WHERE e.id LIKE 'bulk-%' AND c.sequence = ?`, first.Sequence)
+	if err != nil {
+		t.Fatal(err)
+	}
 	rows, watermark := costRecords(t, ctx, s, cost.Selection{SessionIDs: []string{"execution"}})
 	if len(rows) != 10002 || watermark != first.Sequence+10001 || rows[10001].Evidence[0].Sequence != watermark {
 		t.Fatalf("cost evidence truncated: records=%d watermark=%d", len(rows), watermark)

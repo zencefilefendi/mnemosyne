@@ -76,7 +76,7 @@ func (s *Store) prepareWriterStatements(ctx context.Context) error {
 	s.stmtMu.Lock()
 	defer s.stmtMu.Unlock()
 	s.stmts = map[string]*sql.Stmt{}
-	for _, query := range []string{observeSQL} {
+	for _, query := range []string{observeSQL, costObserveSQL} {
 		prepared, err := s.db.PrepareContext(ctx, query)
 		if err != nil {
 			return fmt.Errorf("prepare ingest statement: %w", err)
@@ -266,14 +266,13 @@ var migrations = map[int]func(context.Context, *sql.Tx) error{
 		_, err := tx.ExecContext(ctx, schemaV3)
 		return err
 	},
-	// Existing events are chained as recorded; history is never rewritten,
-	// so events captured before redaction existed stay unredacted.
+	// Schema 4's chain is created empty here; schema 5 replaces it.
 	3: func(ctx context.Context, tx *sql.Tx) error {
-		if _, err := tx.ExecContext(ctx, schemaV4); err != nil {
-			return err
-		}
-		return sealExistingEvents(ctx, tx)
+		_, err := tx.ExecContext(ctx, schemaV4)
+		return err
 	},
+	// Merkle log, cost observations, deletable search (ledger.go).
+	4: migrateToLedger,
 }
 
 // migrate upgrades an older schema in place after writing a standalone backup next to

@@ -106,7 +106,7 @@ async function loadHeader() {
   const v = await api("/api/verify");
   const chain = document.getElementById("chain");
   if (v.chain.break) { chain.className = "badge bad"; chain.textContent = "TAMPERED @" + v.chain.break_sequence; chain.title = v.chain.break; }
-  else { chain.className = "badge ok"; chain.textContent = "chain intact · " + v.chain.events + " events · " + v.checkpoints + " checkpoints"; chain.title = "head " + v.chain.head; }
+  else { chain.className = "badge ok"; chain.textContent = "log intact · " + v.chain.events + " events · " + v.checkpoints + " signed heads"; chain.title = "Merkle root " + v.chain.root; }
 }
 async function loadSessions() {
   const list = await api("/api/sessions");

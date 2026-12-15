@@ -4,6 +4,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"testing"
 
@@ -22,7 +23,7 @@ func fixture(t *testing.T) (string, scopes.Manifest) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	return root, scopes.Manifest{Version: scopes.Version, Name: "analysis", ProjectID: "project", CreatedAt: "2026-11-17T00:00:00Z", SessionIDs: []string{"execution"}, ThroughSequence: 42, AccountingVersion: cost.AccountingVersion, PricingCatalog: catalog.Document, PricingHash: catalog.Hash, PricingAt: catalog.AsOf, Unit: "outcome"}
+	return root, scopes.Manifest{Version: scopes.Version, Name: "analysis", ProjectID: "project", CreatedAt: "2026-11-17T00:00:00Z", SessionIDs: []string{"execution"}, ThroughSequence: 42, AccountingVersion: cost.AccountingVersion, PricingCatalog: catalog.Document, PricingHash: catalog.Hash, PricingAt: catalog.AsOf, Unit: "outcome", TreeSize: 42, TreeRoot: strings.Repeat("ab", 32)}
 }
 
 func TestScopeNamesNeverOverwriteAndAreProjectBound(t *testing.T) {

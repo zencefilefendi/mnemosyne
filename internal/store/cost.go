@@ -91,7 +91,13 @@ func costProjection(scope string) string {
  min(sequence) OVER (PARTITION BY session_id,harness) AS first_sequence
  FROM events WHERE sequence <= ?` + scope + `
  ) SELECT sequence,id,received_at,session_id,harness,source_session_id,source_timestamp,
- agent_id,parent_agent_id,turn_id,type,generation,CASE WHEN body IS NULL THEN NULL ELSE json_object(` + strings.Join(fields, ",") + `) END
+ agent_id,parent_agent_id,turn_id,type,generation,CASE WHEN body IS NULL THEN NULL ELSE (
+ -- Stored compactly: members that carry no information are dropped (empty
+ -- text, null, boolean false, and "missing" type tags, which readers
+ -- restore). Explicit zero counts are text ('0' = 0 is false) and kept.
+ SELECT json_group_object(key, value) FROM json_each(json_object(` + strings.Join(fields, ",") + `))
+ WHERE NOT (value IS NULL OR value = '' OR value = 0 OR (substr(key, -5) = '_type' AND value = 'missing'))
+ ) END AS fields
  FROM native WHERE body IS NULL OR
  (harness = 'omp' AND ((type = 'message_end' AND coalesce(json_extract(body,'$.message.role'),'') NOT IN ('user','toolResult','developer'))
  OR type IN ('before_provider_request','after_provider_response')
@@ -108,17 +114,23 @@ type costObservation struct {
 	model.Evidence
 	session, harness, source, agent, parent, turn string
 	generation                                    int64
-	fields                                        map[string]json.RawMessage
+	fields                                        flatFields
 }
 
 func (o costObservation) text(key string) string {
-	var value string
-	_ = json.Unmarshal(o.fields[key], &value)
-	return value
+	v, ok := o.fields[key]
+	if !ok && strings.HasSuffix(key, "_type") {
+		return "missing" // compact storage drops missing type tags
+	}
+	if v.isString {
+		return v.str
+	}
+	return ""
 }
 
 func (o costObservation) present(key string) bool {
-	return string(o.fields[key]) == "1" || string(o.fields[key]) == "true"
+	raw := o.fields[key].raw
+	return raw == "1" || raw == "true"
 }
 
 func costIssue(r *cost.Record, issue string) {
@@ -138,8 +150,7 @@ func (o costObservation) counter(r *cost.Record, field, category string, require
 		}
 		return nil
 	}
-	var raw string
-	_ = json.Unmarshal(o.fields[field], &raw)
+	raw := o.text(field)
 	value, err := strconv.ParseInt(raw, 10, 64)
 	if (typ != "integer" && typ != "real") || err != nil || value < 0 {
 		costIssue(r, "invalid_"+category)
@@ -149,9 +160,31 @@ func (o costObservation) counter(r *cost.Record, field, category string, require
 	return &value
 }
 
+// costKey is an injective map key: each part is type-tagged and strings are
+// length-prefixed, so ("a","b") and ("ab",""), or 3 and "3", never collide.
+// It replaced json.Marshal, a tenth of a project cost report (profiled).
 func costKey(parts ...any) string {
-	value, _ := json.Marshal(parts)
-	return string(value)
+	var b strings.Builder
+	for _, part := range parts {
+		switch v := part.(type) {
+		case string:
+			b.WriteByte('s')
+			b.WriteString(strconv.Itoa(len(v)))
+			b.WriteByte(':')
+			b.WriteString(v)
+		case int64:
+			b.WriteByte('i')
+			b.WriteString(strconv.FormatInt(v, 10))
+			b.WriteByte(';')
+		default:
+			encoded, _ := json.Marshal(v)
+			b.WriteByte('j')
+			b.WriteString(strconv.Itoa(len(encoded)))
+			b.WriteByte(':')
+			b.Write(encoded)
+		}
+	}
+	return b.String()
 }
 
 func (o costObservation) record() cost.Record {
@@ -579,12 +612,14 @@ func costSnapshotTx(ctx context.Context, tx *sql.Tx, q cost.Selection) (cost.Sna
 	scope := ""
 	args := []any{through}
 	if len(sessionIDs) > 0 {
-		scope = " AND session_id IN (" + strings.TrimSuffix(strings.Repeat("?,", len(sessionIDs)), ",") + ")"
+		scope = " AND c.session_id IN (" + strings.TrimSuffix(strings.Repeat("?,", len(sessionIDs)), ",") + ")"
 		for _, id := range sessionIDs {
 			args = append(args, id)
 		}
 	} else {
-		executions, err := tx.QueryContext(ctx, "SELECT DISTINCT session_id FROM events WHERE sequence <= ? ORDER BY session_id", through)
+		// Executions with evidence under the watermark, found per session
+		// through the (session_id, sequence) index rather than a log scan.
+		executions, err := tx.QueryContext(ctx, "SELECT s.id FROM sessions s WHERE EXISTS (SELECT 1 FROM events e WHERE e.session_id = s.id AND e.sequence <= ?) ORDER BY s.id", through)
 		if err != nil {
 			return cost.Snapshot{}, fmt.Errorf("read cost scope: %w", err)
 		}
@@ -605,12 +640,13 @@ func costSnapshotTx(ctx context.Context, tx *sql.Tx, q cost.Selection) (cost.Sna
 		}
 	}
 	sort.Strings(sessionIDs)
-	rows, err := tx.QueryContext(ctx, costProjection(scope), args...)
+	rows, err := tx.QueryContext(ctx, costStoredSQL(scope), args...)
 	if err != nil {
 		return cost.Snapshot{}, fmt.Errorf("project cost observations: %w", err)
 	}
 	defer rows.Close()
 	records := make([]cost.Record, 0)
+	keys := map[string]string{} // interned cost field names
 	identities := map[string]int{}
 	totals := map[string]string{}
 	reported := map[string]map[string]json.RawMessage{}
@@ -628,7 +664,7 @@ func costSnapshotTx(ctx context.Context, tx *sql.Tx, q cost.Selection) (cost.Sna
 				Issues: []string{"unprojectable_payload"}, Evidence: []model.Evidence{o.Evidence}})
 			continue
 		}
-		if err := json.Unmarshal([]byte(projected.String), &o.fields); err != nil {
+		if o.fields, err = parseFlatInterned([]byte(projected.String), keys); err != nil {
 			return cost.Snapshot{}, fmt.Errorf("decode projected cost metadata: %w", err)
 		}
 		turnKey := costKey(o.session, o.harness, o.source, o.agent, o.generation, o.turn)

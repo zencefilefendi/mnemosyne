@@ -172,8 +172,8 @@ func (s *Server) project(ctx context.Context, st *store.Store, r *http.Request) 
 	if err != nil {
 		return nil, err
 	}
-	head, hash, err := st.ChainHead(ctx)
-	return map[string]any{"project": p, "chain_through": head, "chain_head": hash}, err
+	head, err := st.Head(ctx)
+	return map[string]any{"project": p, "tree_size": head.Size, "root": head.RootHex()}, err
 }
 
 func (s *Server) sessions(ctx context.Context, st *store.Store, r *http.Request) (any, error) {

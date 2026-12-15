@@ -118,7 +118,13 @@ func (s *Store) recordEvent(ctx context.Context, tx *sql.Tx, in model.Input, fin
 	if in.SourceEventID != "" {
 		existing, err := scanEvent(tx.QueryRowContext(ctx, "SELECT "+eventColumns+" FROM events WHERE session_id = ? AND harness = ? AND source_session_id = ? AND agent_id = ? AND type = ? AND source_event_id = ?", in.SessionID, in.Harness, in.SourceSessionID, in.AgentID, in.Type, in.SourceEventID))
 		if err == nil {
-			if !bytes.Equal(existing.Payload, in.Payload) {
+			// Compare committed digests: a pruned payload is gone, but a
+			// redelivered identical event must still be a duplicate.
+			var committed []byte
+			if err := tx.QueryRowContext(ctx, "SELECT payload_sha256 FROM events WHERE id = ?", existing.ID).Scan(&committed); err != nil {
+				return model.Receipt{}, fmt.Errorf("read committed payload digest: %w", err)
+			}
+			if !bytes.Equal(committed, payloadDigest(in.Payload)) {
 				return model.Receipt{}, fmt.Errorf("source event identity has different payload bytes: %w", model.ErrConflict)
 			}
 			if existing.HarnessVersion != in.HarnessVersion || existing.AdapterVersion != in.AdapterVersion || existing.SourceTimestamp != in.SourceTimestamp || existing.ParentAgentID != in.ParentAgentID || existing.TurnID != in.TurnID || existing.ToolCallID != in.ToolCallID || existing.ToolName != in.ToolName || existing.WorkingDirectory != in.WorkingDirectory {
@@ -135,7 +141,8 @@ func (s *Store) recordEvent(ctx context.Context, tx *sql.Tx, in model.Input, fin
 	if in.ReceivedAt != "" {
 		receivedAt = in.ReceivedAt
 	}
-	result, err := tx.ExecContext(ctx, `INSERT INTO events (id, received_at, session_id, harness, source_session_id, harness_version, adapter_version, type, source_event_id, source_timestamp, agent_id, parent_agent_id, turn_id, tool_call_id, tool_name, working_directory, payload) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, receipt.ID, receivedAt, in.SessionID, in.Harness, in.SourceSessionID, in.HarnessVersion, in.AdapterVersion, in.Type, in.SourceEventID, in.SourceTimestamp, in.AgentID, in.ParentAgentID, in.TurnID, in.ToolCallID, in.ToolName, in.WorkingDirectory, []byte(in.Payload))
+	payloadSHA := payloadDigest(in.Payload)
+	result, err := tx.ExecContext(ctx, `INSERT INTO events (id, received_at, session_id, harness, source_session_id, harness_version, adapter_version, type, source_event_id, source_timestamp, agent_id, parent_agent_id, turn_id, tool_call_id, tool_name, working_directory, payload, payload_sha256) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, receipt.ID, receivedAt, in.SessionID, in.Harness, in.SourceSessionID, in.HarnessVersion, in.AdapterVersion, in.Type, in.SourceEventID, in.SourceTimestamp, in.AgentID, in.ParentAgentID, in.TurnID, in.ToolCallID, in.ToolName, in.WorkingDirectory, []byte(in.Payload), payloadSHA)
 	if err != nil {
 		return model.Receipt{}, fmt.Errorf("insert captured event: %w", err)
 	}
@@ -145,6 +152,9 @@ func (s *Store) recordEvent(ctx context.Context, tx *sql.Tx, in model.Input, fin
 	}
 	// Same transaction: an event is never visible without its observation.
 	if err := s.materializeObservation(ctx, tx, receipt.Sequence, in); err != nil {
+		return model.Receipt{}, err
+	}
+	if err := s.materializeCost(ctx, tx, receipt.Sequence, in); err != nil {
 		return model.Receipt{}, err
 	}
 	if in.SpoolName != "" {
@@ -157,8 +167,9 @@ func (s *Store) recordEvent(ctx context.Context, tx *sql.Tx, in model.Input, fin
 			return model.Receipt{}, fmt.Errorf("record redaction: %w", err)
 		}
 	}
-	// Last: the link covers the event row exactly as committed.
-	if err := appendChain(ctx, tx, receipt.Sequence); err != nil {
+	// Last: the leaf commits to the event row exactly as inserted.
+	committed := model.Event{Sequence: receipt.Sequence, ID: receipt.ID, ReceivedAt: receivedAt, Input: in}
+	if err := appendLeaf(ctx, tx, s.projectID, committed, payloadSHA); err != nil {
 		return model.Receipt{}, err
 	}
 	return receipt, nil

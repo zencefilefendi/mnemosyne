@@ -21,7 +21,9 @@ import (
 	"github.com/zencefilefendi/mnemosyne/internal/outcomes"
 )
 
-const Version = 1
+// Version 2 adds the Merkle tree head at the scope's boundary, so a report
+// can show its evidence was not rewritten after the scope was frozen.
+const Version = 2
 
 type Manifest struct {
 	Version           int                 `json:"version"`
@@ -36,6 +38,8 @@ type Manifest struct {
 	PricingAt         string              `json:"pricing_at"`
 	Unit              string              `json:"unit"`
 	Outcomes          *outcomes.Inventory `json:"outcomes"`
+	TreeSize          uint64              `json:"tree_size"`
+	TreeRoot          string              `json:"tree_root"`
 }
 
 type Loaded struct {
@@ -101,7 +105,7 @@ func Validate(m Manifest, projectID string) (cost.Catalog, error) {
 	invalid := func(message string) (cost.Catalog, error) {
 		return cost.Catalog{}, fmt.Errorf("scope %s: %w", message, model.ErrInvalid)
 	}
-	if m.Version != Version || !validName(m.Name) || m.ProjectID == "" || m.ThroughSequence < 0 || m.SessionIDs == nil || strings.TrimSpace(m.Unit) == "" {
+	if m.Version != Version || len(m.TreeRoot) != 64 || !validName(m.Name) || m.ProjectID == "" || m.ThroughSequence < 0 || m.SessionIDs == nil || strings.TrimSpace(m.Unit) == "" {
 		return invalid("has invalid identity, version, boundary, or unit")
 	}
 	if m.ProjectID != projectID {

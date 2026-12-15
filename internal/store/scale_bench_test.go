@@ -93,7 +93,13 @@ func BenchmarkActionSearchLarge(b *testing.B) {
 		end := start
 		end.Type = "PostToolUse"
 		end.Payload = []byte(fmt.Sprintf(`{"hook_event_name":"PostToolUse","tool_use_id":%q,"tool_name":"Bash","tool_input":{"command":%q},"tool_response":{"stdout":"ok"}}`, call, command))
-		for _, in := range []model.Input{start, end} {
+		batch := []model.Input{start, end}
+		if i%2 == 1 { // one model response per two tool calls, as in real sessions
+			id := fmt.Sprint("msg_", i)
+			batch = append(batch, model.Input{SessionID: session, Harness: "claude", AdapterVersion: "1", Type: "assistant_usage", SourceEventID: id,
+				Payload: []byte(fmt.Sprintf(`{"type":"assistant_usage","message_id":%q,"model":"claude-opus-5-5","usage":{"input_tokens":12,"output_tokens":340,"cache_read_input_tokens":40000,"cache_creation_input_tokens":0,"service_tier":"standard"}}`, id))})
+		}
+		for _, in := range batch {
 			if _, err := s.Record(ctx, in); err != nil {
 				b.Fatal(err)
 			}

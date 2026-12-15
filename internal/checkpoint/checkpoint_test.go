@@ -28,9 +28,9 @@ func TestSignVerifyAndForgeries(t *testing.T) {
 		t.Fatal(err)
 	}
 	for name, forged := range map[string]func(Checkpoint) Checkpoint{
-		"moved sequence": func(c Checkpoint) Checkpoint { c.Through = 41; return c },
-		"other head":     func(c Checkpoint) Checkpoint { c.Head = "cd"; return c },
-		"other project":  func(c Checkpoint) Checkpoint { c.ProjectID = "x"; return c },
+		"moved size":    func(c Checkpoint) Checkpoint { c.TreeSize = 41; return c },
+		"other root":    func(c Checkpoint) Checkpoint { c.Root = "cd"; return c },
+		"other project": func(c Checkpoint) Checkpoint { c.ProjectID = "x"; return c },
 	} {
 		if forged(c).Check(trusted) == nil {
 			t.Fatalf("%s accepted", name)

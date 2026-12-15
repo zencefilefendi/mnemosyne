@@ -107,6 +107,17 @@ func (a *App) report(ctx context.Context, args []string) error {
 			*unit = m.Unit
 		}
 		mode, scopeHash = "named", loaded.Hash
+		// The evidence must still be the evidence the scope froze.
+		if v, err := s.Verify(ctx); err != nil {
+			return err
+		} else if v.Break != "" {
+			return fmt.Errorf("log does not verify (sequence %d: %s): %w", v.BreakSequence, v.Break, model.ErrConflict)
+		}
+		if head, err := s.HeadAt(ctx, m.ThroughSequence); err != nil {
+			return err
+		} else if head.Size != m.TreeSize || head.RootHex() != m.TreeRoot {
+			return fmt.Errorf("log differs from the tree head frozen in scope %s: evidence was rewritten after the scope was created: %w", m.Name, model.ErrConflict)
+		}
 		if m.ThroughSequence == 0 || len(m.SessionIDs) == 0 {
 			snapshot = cost.Snapshot{SessionIDs: m.SessionIDs, ThroughSequence: m.ThroughSequence, Records: []cost.Record{}}
 		} else {

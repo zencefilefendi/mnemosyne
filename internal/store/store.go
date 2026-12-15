@@ -19,7 +19,7 @@ import (
 	sqlite3 "modernc.org/sqlite/lib"
 )
 
-const schemaVersion = 4
+const schemaVersion = 5
 
 // SchemaVersion is the database schema this build reads and writes.
 const SchemaVersion = schemaVersion
@@ -32,8 +32,10 @@ type Store struct {
 	writable bool
 	// redactor removes credentials before storage; nil when disabled by policy.
 	redactor *redact.Redactor
-	stmtMu   sync.Mutex
-	stmts    map[string]*sql.Stmt
+	// projectID binds Merkle leaves to this project (writers only).
+	projectID string
+	stmtMu    sync.Mutex
+	stmts     map[string]*sql.Stmt
 }
 
 // Retaining WAL sidecars lets later mode=ro readers open the database without
@@ -231,11 +233,18 @@ func Init(ctx context.Context, root string) (model.Project, error) {
 		if objects != 0 {
 			return model.Project{}, fmt.Errorf("database belongs to another application: %w", model.ErrInvalid)
 		}
-		if _, err := tx.ExecContext(ctx, schema+schemaV2+schemaV3+schemaV4); err != nil {
+		// A new database is schema 1 plus every migration, in one
+		// transaction: new and upgraded databases cannot diverge.
+		if _, err := tx.ExecContext(ctx, schema); err != nil {
 			return model.Project{}, fmt.Errorf("initialize database schema: %w: %w", model.ErrInvalid, err)
 		}
 		if _, err := tx.ExecContext(ctx, "INSERT INTO project (singleton, id, created_at) VALUES (1, ?, ?)", model.NewID(), model.Now()); err != nil {
 			return model.Project{}, fmt.Errorf("initialize project identity: %w", err)
+		}
+		for v := 1; v < schemaVersion; v++ {
+			if err := migrations[v](ctx, tx); err != nil {
+				return model.Project{}, fmt.Errorf("initialize schema %d: %w", v+1, err)
+			}
 		}
 		if _, err := tx.ExecContext(ctx, fmt.Sprintf("PRAGMA user_version = %d", schemaVersion)); err != nil {
 			return model.Project{}, fmt.Errorf("set schema version: %w", err)
@@ -340,6 +349,12 @@ func Open(ctx context.Context, root string, writable bool) (*Store, error) {
 			s.Close()
 			return nil, err
 		}
+		p, err := s.Project(ctx)
+		if err != nil {
+			s.Close()
+			return nil, err
+		}
+		s.projectID = p.ID
 	}
 	if writable {
 		if err := enableWAL(ctx, db); err != nil {
@@ -399,7 +414,10 @@ func (s *Store) validateSchema(ctx context.Context) error {
 		"SELECT " + actionKeyedColumns + ", anchor, search_text FROM action_observations LIMIT 0",
 		"SELECT rowid FROM action_search LIMIT 0",
 		"SELECT name, sequence FROM spool_receipts LIMIT 0",
-		"SELECT sequence, hash FROM event_chain LIMIT 0",
+		"SELECT leaf_index, sequence, hash FROM merkle_leaves LIMIT 0",
+		"SELECT position, hash FROM merkle_frontier LIMIT 0",
+		"SELECT sequence, session_id, generation, fields FROM cost_observations LIMIT 0",
+		"SELECT payload_sha256, pruned_at FROM events LIMIT 0",
 		"SELECT sequence, detector, fingerprint FROM event_redactions LIMIT 0",
 	} {
 		rows, err := s.db.QueryContext(ctx, query)

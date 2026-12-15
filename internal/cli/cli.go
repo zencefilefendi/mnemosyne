@@ -158,6 +158,12 @@ func (a *App) execute(ctx context.Context, args []string) (int, error) {
 		return a.verify(ctx, args)
 	case "checkpoint":
 		return 0, a.checkpoint(ctx, args)
+	case "prune":
+		return 0, a.prune(ctx, args)
+	case "prove":
+		return 0, a.prove(ctx, args)
+	case "verify-proof":
+		return 0, a.verifyProof(ctx, args)
 	case "migrate":
 		if len(args) != 0 {
 			return 0, usage("migrate takes no arguments")

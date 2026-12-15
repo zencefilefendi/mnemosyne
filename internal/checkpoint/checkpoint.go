@@ -1,11 +1,11 @@
-// Package checkpoint signs event-chain heads so truncation and rebuilt
-// chains become detectable.
+// Package checkpoint signs Merkle tree heads (STHs) so truncation and
+// rewritten logs become detectable.
 //
-// The event chain proves internal consistency only: whoever can write the
-// database can delete the newest events or recompute every link. A
-// checkpoint records the head at a sequence and signs it with an Ed25519 key
-// kept outside the project (the user's config directory), so it cannot be
-// forged from inside the project, and it can be copied anywhere else.
+// Recomputing the log proves internal consistency only: whoever can write
+// the database can delete the newest events or rebuild every leaf. A
+// checkpoint signs (tree size, root) with an Ed25519 key kept outside the
+// project (the user's config directory), so it cannot be forged from inside
+// the project; a consistency proof then shows any later log extends it.
 package checkpoint
 
 import (
@@ -23,14 +23,16 @@ import (
 	"time"
 )
 
-const Version = 1
+// Version 2 signs Merkle tree heads; version 1 signed the linear chain of
+// unreleased schema 4 and is reported as superseded.
+const Version = 2
 
-// Statement is what is signed.
+// Statement is what is signed: a signed tree head.
 type Statement struct {
 	Version   int    `json:"version"`
 	ProjectID string `json:"project_id"`
-	Through   int64  `json:"through_sequence"`
-	Head      string `json:"head"`
+	TreeSize  uint64 `json:"tree_size"`
+	Root      string `json:"root"`
 	CreatedAt string `json:"created_at"`
 }
 
@@ -43,7 +45,7 @@ type Checkpoint struct {
 
 func (s Statement) message() []byte {
 	data, _ := json.Marshal(s) // Field order is fixed by the struct.
-	return append([]byte("mnemosyne-checkpoint-v1\x00"), data...)
+	return append([]byte("mnemosyne-tree-head-v2\x00"), data...)
 }
 
 // KeyPath is where the signing key lives: outside every project.
@@ -102,9 +104,9 @@ func Fingerprint(public ed25519.PublicKey) string {
 	return "ed25519:" + hex.EncodeToString(sum[:8])
 }
 
-// Sign creates a checkpoint.
-func Sign(key ed25519.PrivateKey, projectID string, through int64, head string, now time.Time) Checkpoint {
-	st := Statement{Version: Version, ProjectID: projectID, Through: through, Head: head, CreatedAt: now.UTC().Format(time.RFC3339Nano)}
+// Sign creates a signed tree head.
+func Sign(key ed25519.PrivateKey, projectID string, size uint64, root string, now time.Time) Checkpoint {
+	st := Statement{Version: Version, ProjectID: projectID, TreeSize: size, Root: root, CreatedAt: now.UTC().Format(time.RFC3339Nano)}
 	return Checkpoint{Statement: st, PublicKey: hex.EncodeToString(key.Public().(ed25519.PublicKey)), Signature: hex.EncodeToString(ed25519.Sign(key, st.message()))}
 }
 
@@ -139,30 +141,59 @@ func Save(root string, c Checkpoint) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	path := filepath.Join(Dir(root), fmt.Sprintf("%012d-%s.json", c.Through, c.Signature[:12]))
+	path := filepath.Join(Dir(root), fmt.Sprintf("%012d-%s.json", c.TreeSize, c.Signature[:12]))
 	return path, os.WriteFile(path, append(data, '\n'), 0600)
 }
 
-// Load reads every checkpoint of a project, oldest sequence first.
-func Load(root string) ([]Checkpoint, []string, error) {
-	paths, err := filepath.Glob(filepath.Join(Dir(root), "*.json"))
-	if err != nil {
-		return nil, nil, err
+// Superseded reports a version-1 (linear chain) checkpoint file.
+func Superseded(data []byte) bool {
+	var v struct {
+		Version int `json:"version"`
 	}
-	sort.Strings(paths)
+	return json.Unmarshal(data, &v) == nil && v.Version == 1
+}
+
+// Load reads every current checkpoint of a project, smallest tree first;
+// superseded lists version-1 files that no longer apply.
+func Load(root string) ([]Checkpoint, []string, error) {
+	cs, paths, _, err := LoadAll(root)
+	return cs, paths, err
+}
+
+// LoadAll also returns the paths of superseded version-1 checkpoints.
+func LoadAll(root string) ([]Checkpoint, []string, []string, error) {
+	all, err := filepath.Glob(filepath.Join(Dir(root), "*.json"))
+	if err != nil {
+		return nil, nil, nil, err
+	}
+	sort.Strings(all)
 	var out []Checkpoint
-	for _, path := range paths {
+	var paths, superseded []string
+	for _, path := range all {
 		data, err := os.ReadFile(path)
 		if err != nil {
-			return nil, nil, err
+			return nil, nil, nil, err
 		}
-		var c Checkpoint
-		decoder := json.NewDecoder(strings.NewReader(string(data)))
-		decoder.DisallowUnknownFields()
-		if err := decoder.Decode(&c); err != nil {
-			return nil, nil, fmt.Errorf("%s: %w", path, err)
+		if Superseded(data) {
+			superseded = append(superseded, path)
+			continue
 		}
-		out = append(out, c)
+		c, err := Parse(data)
+		if err != nil {
+			return nil, nil, nil, fmt.Errorf("%s: %w", path, err)
+		}
+		out, paths = append(out, c), append(paths, path)
 	}
-	return out, paths, nil
+	return out, paths, superseded, nil
+}
+
+// Parse decodes one checkpoint strictly.
+func Parse(data []byte) (Checkpoint, error) {
+	var c Checkpoint
+	decoder := json.NewDecoder(strings.NewReader(string(data)))
+	decoder.DisallowUnknownFields()
+	if err := decoder.Decode(&c); err != nil {
+		return Checkpoint{}, err
+	}
+	return c, nil
 }
