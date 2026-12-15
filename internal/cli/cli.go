@@ -142,6 +142,12 @@ func (a *App) execute(ctx context.Context, args []string) (int, error) {
 		return 0, a.backup(ctx, args)
 	case "drain":
 		return 0, a.drain(ctx, args)
+	case "loops":
+		return 0, a.loops(ctx, args)
+	case "patterns":
+		return 0, a.patterns(ctx, args)
+	case "targets":
+		return 0, a.targets(ctx, args)
 	case "verify":
 		return a.verify(ctx, args)
 	case "checkpoint":

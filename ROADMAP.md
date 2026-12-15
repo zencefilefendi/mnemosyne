@@ -102,12 +102,18 @@ bunun 5,3 ms'si modernc libc'nin netdb init'i). Kabukla spool 33 ms tuttu (her h
 - [ ] İsteğe bağlı payload şifreleme (age + Keychain), `mnemo prune` saklama politikası
 - [ ] Mevcut (redaksiyon öncesi) olaylar için açık rıza ile `mnemo redact --existing` (zincir yeniden mühürlenerek, eski baş imzalı olarak saklanır)
 
-### Faz 5 — Analiz motoru
-- `mnemo loops`: tekrarlanan başarısız araç kullanımı
-- `mnemo patterns`: oturumlar arası tekrar eden eylem dizileri → deterministik araç önerileri
-- `mnemo targets`: komutlardan host/IP/URL/yol çıkarımı ve kapsam (rules of engagement) ihlali tespiti
-- `mnemo diff`: iki oturumun eylem bazında karşılaştırması
-- Kararlı SQL view'ları (`v_actions`, `v_usage`) resmi sorgu API'si olarak
+### Faz 5 — Analiz motoru (çekirdek ✅)
+- [x] Normalleştirme: kabuk ayrıştırma (tırnak, kaçış, `&& || ; |`, `2>&1`, `$(...)`), sarmalayıcılar (sudo/timeout/env),
+  global değer bayrakları (`git -C`, `kubectl -n`…); aile (`Bash:go test`) ve argüman şekilli imza (`<path> <n> <url> <hex> <text>`)
+- [x] `mnemo loops`: aynı ailede art arda açık hatalar + "sonunda ne işe yaradı"; bilinmeyen sonuç başarı sayılmıyor
+- [x] `mnemo patterns`: oturumlar arası tekrar eden diziler (yeniden denemeler çökertilir, maksimal olmayanlar elenir), kanıt kimlikleriyle
+- [x] `mnemo targets`: ağ programları + her yerde URL + url/host alanları; dosya adları host sayılmıyor;
+  kapsam dosyası (host, `*.alan`, IP, CIDR; deny önce), `--fail-on-violation` → çıkış 5
+- [x] Gerçek veride bulunan hata: maskelenmiş parolalı URL'ler `net/url` tarafından reddediliyordu → hedef gizleniyordu; elle authority ayrıştırma
+- [x] Testler + fuzz (kabuk/hedef çıkarımı asla panik yapmıyor, yalnızca geçerli host üretiyor)
+- [ ] `mnemo import claude`: mevcut `~/.claude/projects/*.jsonl` geçmişini geriye dönük içe aktarma (analizleri anında değerli kılar)
+- [ ] `mnemo diff`: iki oturumun eylem bazında karşılaştırması
+- [ ] Kararlı SQL view'ları (`v_actions`, `v_usage`) resmi sorgu API'si olarak
 
 ### Faz 6 — Arayüz ve dışa aktarma
 - `mnemo tui`, salt-okunur yerel web arayüzü

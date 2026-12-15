@@ -152,6 +152,34 @@ success. `tool_error: false` does not imply exit code zero. Report unknown exit
 codes as unknown, and never parse human output text as authoritative exit status.
 Optional source timestamps remain evidence metadata, not recorder-receipt times.
 
+## Find struggles, recurring workflows and network targets
+
+These read-only analyses answer the usual review questions without writing a
+script. Each accepts repeated `--session ID` and `--through SEQ` and prints
+action IDs as evidence; inspect any of them with `mnemo action --input --output ID`.
+
+- `mnemo loops`: where an agent explicitly failed the same family of action
+  (for example `Bash:go test`) two or more times close together, and the
+  first later success of that family ("what finally worked"), or unresolved.
+  Use it to answer "where did the agent get stuck and why".
+- `mnemo patterns`: action sequences, with arguments abstracted, that recur
+  across sessions. These are candidates for a deterministic tool or a skill;
+  cite the evidence IDs when proposing one.
+- `mnemo targets [--scope FILE] [--fail-on-violation]`: hosts, IPs and URLs
+  the agent addressed. With a rules-of-engagement file
+  (`{"allow":["*.example.com","10.0.0.0/24"],"deny":["10.0.0.9"]}`) each target
+  is in_scope, out_of_scope or denied. Only recorded tool inputs are seen: a
+  script's own connections are not.
+
+Outcomes are only explicit tool errors or exit codes; unknown is not failure.
+
+## Integrity
+
+`mnemo verify` recomputes the tamper-evident event chain and checks signed
+checkpoints; `mnemo checkpoint` signs the current head. Captured credentials
+appear as `[REDACTED:<detector>:<fingerprint>]`; equal fingerprints mean the
+same secret, so you can say a secret was reused without seeing it.
+
 ## Estimate model cost
 
 Use `mnemo cost --session EXECUTION_ID`; add `--group-by agent` or

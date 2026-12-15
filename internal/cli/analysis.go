@@ -1,0 +1,171 @@
+package cli
+
+import (
+	"context"
+	"flag"
+	"fmt"
+	"os"
+	"strings"
+
+	"github.com/zencefilefendi/mnemosyne/internal/analysis"
+	"github.com/zencefilefendi/mnemosyne/internal/model"
+)
+
+func (a *App) analysisInput(ctx context.Context, f *flag.FlagSet, sessions executionFlags, through int64) ([]analysis.Action, int64, error) {
+	if through < 0 || (flagProvided(f, "through") && through == 0) {
+		return nil, 0, usage("--through must be positive")
+	}
+	s, err := a.open(ctx, false)
+	if err != nil {
+		return nil, 0, err
+	}
+	defer s.Close()
+	for _, id := range sessions {
+		if _, err := s.Session(ctx, id); err != nil {
+			return nil, 0, err
+		}
+	}
+	return s.AnalysisActions(ctx, sessions, through)
+}
+
+func (a *App) loops(ctx context.Context, args []string) error {
+	f := a.flags("loops")
+	var sessions executionFlags
+	f.Var(&sessions, "session", "execution ID (repeatable; default all)")
+	through := f.Int64("through", 0, "positive inclusive sequence bound")
+	minFailures := f.Int("min-failures", 2, "failures of one family that make a struggle")
+	gap := f.Int("gap", 6, "maximum actions between related attempts")
+	limit := f.Int("limit", 20, "maximum struggles shown")
+	if err := parse(f, args); err != nil {
+		return err
+	}
+	if f.NArg() != 0 || *minFailures < 2 || *gap < 1 || *limit < 1 {
+		return usage("loops takes no positional arguments; --min-failures >= 2, --gap and --limit >= 1")
+	}
+	actions, bound, err := a.analysisInput(ctx, f, sessions, *through)
+	if err != nil {
+		return err
+	}
+	all := analysis.Loops(actions, *minFailures, *gap)
+	shown := all[:min(len(all), *limit)]
+	var b strings.Builder
+	fmt.Fprintf(&b, "%d struggles in %d actions (through=%d). A struggle is %d+ explicit failures of one family within %d actions.\n", len(all), len(actions), bound, *minFailures, *gap)
+	for _, st := range shown {
+		fmt.Fprintf(&b, "\n%s  failures=%d attempts=%d  session=%s agent=%s  sequences %d..%d\n", terminalText(st.Family, false), st.Failures, st.Attempts, st.SessionID, knownText(st.AgentID), st.FirstSeq, st.LastSeq)
+		for i, p := range st.Failed {
+			fmt.Fprintf(&b, "  ✗ %s  %s\n", st.FailedIDs[i], terminalText(p, false))
+		}
+		if st.Resolution != nil {
+			fmt.Fprintf(&b, "  ✓ %s  %s   ← what finally worked\n", st.Resolution.ID, terminalText(st.Resolution.Preview, false))
+		} else {
+			b.WriteString("  ? unresolved: no later success of this family nearby\n")
+		}
+	}
+	if len(all) > 0 {
+		b.WriteString("\nInspect with: mnemo action --input --output ACTION_ID\n")
+	}
+	return a.print(map[string]any{"through_sequence": bound, "actions": len(actions), "struggles": shown, "total": len(all)}, b.String())
+}
+
+func (a *App) patterns(ctx context.Context, args []string) error {
+	f := a.flags("patterns")
+	var sessions executionFlags
+	f.Var(&sessions, "session", "execution ID (repeatable; default all)")
+	through := f.Int64("through", 0, "positive inclusive sequence bound")
+	minSessions := f.Int("min-sessions", 2, "sessions a sequence must recur in")
+	minLen := f.Int("min-length", 2, "shortest sequence")
+	maxLen := f.Int("max-length", 5, "longest sequence")
+	limit := f.Int("limit", 15, "maximum patterns shown")
+	if err := parse(f, args); err != nil {
+		return err
+	}
+	if f.NArg() != 0 || *minSessions < 1 || *minLen < 1 || *maxLen < *minLen || *maxLen > 12 || *limit < 1 {
+		return usage("patterns takes no positional arguments; 1 <= --min-length <= --max-length <= 12")
+	}
+	actions, bound, err := a.analysisInput(ctx, f, sessions, *through)
+	if err != nil {
+		return err
+	}
+	all := analysis.Patterns(actions, *minLen, *maxLen, *minSessions)
+	shown := all[:min(len(all), *limit)]
+	var b strings.Builder
+	fmt.Fprintf(&b, "%d recurring sequences in %d actions (through=%d), each in %d+ sessions. Candidates for a deterministic tool:\n", len(all), len(actions), bound, *minSessions)
+	for i, p := range shown {
+		fmt.Fprintf(&b, "\n%d. %d sessions, %d occurrences\n", i+1, p.Sessions, p.Count)
+		for _, sig := range p.Signatures {
+			fmt.Fprintf(&b, "   → %s\n", terminalText(sig, false))
+		}
+		fmt.Fprintf(&b, "   evidence: %s\n", strings.Join(p.Examples[0], " "))
+	}
+	return a.print(map[string]any{"through_sequence": bound, "actions": len(actions), "patterns": shown, "total": len(all)}, b.String())
+}
+
+func (a *App) targets(ctx context.Context, args []string) error {
+	f := a.flags("targets")
+	var sessions executionFlags
+	f.Var(&sessions, "session", "execution ID (repeatable; default all)")
+	through := f.Int64("through", 0, "positive inclusive sequence bound")
+	scopePath := f.String("scope", "", "rules-of-engagement JSON {\"allow\":[...],\"deny\":[...]}")
+	failOnViolation := f.Bool("fail-on-violation", false, "exit 5 if any target is out of scope or denied")
+	if err := parse(f, args); err != nil {
+		return err
+	}
+	if f.NArg() != 0 || (*failOnViolation && *scopePath == "") {
+		return usage("targets takes no positional arguments; --fail-on-violation requires --scope")
+	}
+	var scope *analysis.Scope
+	if *scopePath != "" {
+		data, err := os.ReadFile(*scopePath)
+		if err != nil {
+			return err
+		}
+		parsed, err := analysis.ParseScope(data)
+		if err != nil {
+			return fmt.Errorf("%w: %w", model.ErrInvalid, err)
+		}
+		scope = &parsed
+	}
+	actions, bound, err := a.analysisInput(ctx, f, sessions, *through)
+	if err != nil {
+		return err
+	}
+	found := analysis.Targets(actions)
+	if scope != nil {
+		found = scope.Classify(found)
+	}
+	violations := 0
+	var b strings.Builder
+	fmt.Fprintf(&b, "%d network targets in %d actions (through=%d)\n", len(found), len(actions), bound)
+	for _, t := range found {
+		mark := " "
+		switch t.Scope {
+		case "denied":
+			mark, violations = "⛔", violations+1
+		case "out_of_scope":
+			mark, violations = "⚠", violations+1
+		case "in_scope":
+			mark = "✓"
+		}
+		ports := ""
+		if len(t.Ports) > 0 {
+			ports = ":" + strings.Join(t.Ports, ",")
+		}
+		fmt.Fprintf(&b, "%s %-40s %-9s x%-4d sessions=%d via %s  first=%s\n", mark, terminalText(t.Host+ports, false), t.Kind, t.Occurrences, t.Sessions, strings.Join(t.Programs, ","), t.FirstAction)
+		if t.Scope == "denied" || t.Scope == "out_of_scope" {
+			fmt.Fprintf(&b, "    %s %s\n", t.Scope, terminalText(t.Preview, false))
+		}
+	}
+	if scope != nil {
+		fmt.Fprintf(&b, "Scope violations: %d\n", violations)
+	} else {
+		b.WriteString("No --scope given: inventory only.\n")
+	}
+	b.WriteString("Coverage: targets named in recorded tool inputs only; a script's own connections are not observed.\n")
+	if err := a.print(map[string]any{"through_sequence": bound, "actions": len(actions), "targets": found, "violations": violations, "scoped": scope != nil}, b.String()); err != nil {
+		return err
+	}
+	if *failOnViolation && violations > 0 {
+		return fmt.Errorf("%d targets outside the engagement scope: %w", violations, model.ErrConflict)
+	}
+	return nil
+}

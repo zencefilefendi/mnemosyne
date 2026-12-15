@@ -1,0 +1,73 @@
+package store
+
+import (
+	"context"
+	"database/sql"
+	"errors"
+	"fmt"
+
+	"github.com/zencefilefendi/mnemosyne/internal/analysis"
+	"github.com/zencefilefendi/mnemosyne/internal/model"
+)
+
+// AnalysisActions returns correlated actions with their effective input for
+// the given executions (all when empty), bounded by through (0 = now), in one
+// read snapshot. Failed means an explicit tool error or nonzero exit;
+// Succeeded means an explicit non-error result. Unknown is neither.
+// The returned watermark is the evidence boundary actually read.
+func (s *Store) AnalysisActions(ctx context.Context, sessionIDs []string, through int64) ([]analysis.Action, int64, error) {
+	if through < 0 {
+		return nil, 0, fmt.Errorf("analysis boundary: %w", model.ErrInvalid)
+	}
+	tx, err := s.db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
+	if err != nil {
+		return nil, 0, err
+	}
+	defer tx.Rollback()
+	if through == 0 {
+		if err := tx.QueryRowContext(ctx, "SELECT coalesce(max(sequence), 0) FROM events").Scan(&through); err != nil {
+			return nil, 0, err
+		}
+	}
+	if len(sessionIDs) == 0 {
+		rows, err := tx.QueryContext(ctx, "SELECT DISTINCT session_id FROM action_observations ORDER BY session_id")
+		if err != nil {
+			return nil, 0, err
+		}
+		for rows.Next() {
+			var id string
+			if err := rows.Scan(&id); err != nil {
+				rows.Close()
+				return nil, 0, err
+			}
+			sessionIDs = append(sessionIDs, id)
+		}
+		if err := errors.Join(rows.Err(), rows.Close()); err != nil {
+			return nil, 0, err
+		}
+	}
+	filter := " AND o.session_id = ? AND o.sequence <= ?"
+	query := actionProjection(filter) + actionSelectSQL + " ORDER BY a.sequence"
+	var out []analysis.Action
+	for _, session := range sessionIDs {
+		rows, err := tx.QueryContext(ctx, query, session, through)
+		if err != nil {
+			return nil, 0, fmt.Errorf("project analysis actions: %w", err)
+		}
+		for rows.Next() {
+			a, err := scanAction(rows)
+			if err != nil {
+				rows.Close()
+				return nil, 0, err
+			}
+			failed := (a.ToolError != nil && *a.ToolError) || (a.ExitCode != nil && *a.ExitCode != 0)
+			succeeded := !failed && a.Result != nil && ((a.ToolError != nil && !*a.ToolError) || (a.ExitCode != nil && *a.ExitCode == 0))
+			out = append(out, analysis.Action{ID: a.ID, Sequence: a.Sequence, SessionID: a.SessionID, AgentID: a.AgentID,
+				Tool: a.ToolName, Input: a.input, Failed: failed, Succeeded: succeeded})
+		}
+		if err := errors.Join(rows.Err(), rows.Close()); err != nil {
+			return nil, 0, err
+		}
+	}
+	return out, through, nil
+}

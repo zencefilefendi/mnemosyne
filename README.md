@@ -53,6 +53,21 @@ mnemo doctor
 mnemo skill                        # guide for agents
 ```
 
+## Analyze
+
+```sh
+mnemo loops                      # where an agent failed one kind of action repeatedly, and what finally worked
+mnemo patterns                   # action sequences recurring across sessions: deterministic-tool candidates
+mnemo targets --scope roe.json   # hosts/IPs/URLs touched, checked against rules of engagement
+mnemo targets --scope roe.json --fail-on-violation   # exit 5 on any out-of-scope or denied target
+```
+
+A rules-of-engagement file lists `allow` and `deny` rules (host, `*.domain`
+for subdomains, IP, CIDR); deny wins and anything not allowed is out of scope.
+Targets come from network programs (curl, ssh, nmap, nc, dig, git, sqlmap,
+ffuf, ...), URLs in any tool input, and url/host fields of other tools. A
+script's own connections are not observed.
+
 ## Claude Code
 
 `mnemo init` (or `mnemo attach claude`) merges hooks into
