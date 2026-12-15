@@ -28,6 +28,7 @@ func actionLiveKeyed(scope string) string {
  ` + projectionBodySQL + ` AS body,
  CASE WHEN harness IN ('omp','pi') THEN harness
  WHEN harness = 'claude' THEN 'claude_hook'
+ WHEN harness = 'gemini' THEN 'gemini_hook'
  WHEN type IN ('PreToolUse','PermissionRequest','PostToolUse') THEN 'codex_hook'
  ELSE 'codex_stream' END AS channel,
  sum(CASE WHEN type = 'turn.started' THEN 1 ELSE 0 END) OVER (
@@ -37,7 +38,8 @@ func actionLiveKeyed(scope string) string {
  'tool_execution_end','tool_execution_update','tool_approval_requested','tool_approval_resolved'))
  OR (harness = 'codex' AND type IN ('PreToolUse','PermissionRequest','PostToolUse',
  'item.started','item.completed','turn.started'))
- OR (harness = 'claude' AND type IN ('PreToolUse','PermissionRequest','PostToolUse','PostToolUseFailure')))` + scope + `
+ OR (harness = 'claude' AND type IN ('PreToolUse','PermissionRequest','PostToolUse','PostToolUseFailure'))
+ OR (harness = 'gemini' AND type IN ('BeforeTool','AfterTool')))` + scope + `
 ), observations AS (
  SELECT *,
  CASE WHEN tool_call_id <> '' THEN tool_call_id
@@ -47,19 +49,19 @@ func actionLiveKeyed(scope string) string {
  ELSE '' END AS call_id,
  CASE WHEN tool_name <> '' THEN tool_name
  WHEN channel IN ('omp','pi') AND json_type(body,'$.toolName') = 'text' THEN json_extract(body,'$.toolName')
- WHEN channel IN ('codex_hook','claude_hook') AND json_type(body,'$.tool_name') = 'text' THEN json_extract(body,'$.tool_name')
+ WHEN channel IN ('codex_hook','claude_hook','gemini_hook') AND json_type(body,'$.tool_name') = 'text' THEN json_extract(body,'$.tool_name')
  WHEN channel = 'codex_stream' AND json_type(body,'$.item.tool_name') = 'text' THEN json_extract(body,'$.item.tool_name')
  WHEN channel = 'codex_stream' AND json_type(body,'$.item.tool') = 'text' THEN json_extract(body,'$.item.tool')
  WHEN channel = 'codex_stream' AND json_type(body,'$.item.type') = 'text' THEN json_extract(body,'$.item.type')
  ELSE '' END AS tool,
  CASE WHEN type IN ('tool_call','PreToolUse') THEN 'proposal'
- WHEN type IN ('tool_execution_start','item.started') THEN 'start'
- WHEN type IN ('tool_result','tool_execution_end','PostToolUse','PostToolUseFailure','item.completed') THEN 'result'
+ WHEN type IN ('tool_execution_start','item.started','BeforeTool') THEN 'start'
+ WHEN type IN ('tool_result','tool_execution_end','PostToolUse','PostToolUseFailure','item.completed','AfterTool') THEN 'result'
  WHEN type = 'tool_execution_update' THEN 'update' ELSE 'approval' END AS stage,
  CASE
  WHEN type IN ('tool_execution_start','tool_execution_update') THEN body -> '$.args'
  WHEN type IN ('tool_call','tool_result') THEN body -> '$.input'
- WHEN type IN ('PreToolUse','PermissionRequest','PostToolUse','PostToolUseFailure') THEN body -> '$.tool_input'
+ WHEN type IN ('PreToolUse','PermissionRequest','PostToolUse','PostToolUseFailure','BeforeTool','AfterTool') THEN body -> '$.tool_input'
  WHEN type IN ('item.started','item.completed') THEN CASE json_extract(body,'$.item.type')
  WHEN 'command_execution' THEN CASE WHEN json_type(body,'$.item.command') = 'text' THEN json_object('command',json_extract(body,'$.item.command')) END
  WHEN 'mcp_tool_call' THEN body -> '$.item.arguments'
@@ -68,11 +70,12 @@ func actionLiveKeyed(scope string) string {
  WHEN 'file_change' THEN CASE WHEN json_type(body,'$.item.changes') IS NOT NULL THEN json_object('changes',json(body -> '$.item.changes')) END
  WHEN 'collab_tool_call' THEN CASE WHEN json_type(body,'$.item.prompt') IS NOT NULL THEN json_object('prompt',json(body -> '$.item.prompt')) END
  END END AS input_json,
- CASE WHEN type IN ('tool_execution_start','item.started') THEN 4
+ CASE WHEN type IN ('tool_execution_start','item.started','BeforeTool') THEN 4
  WHEN type = 'tool_execution_update' THEN 3
- WHEN type IN ('tool_result','PostToolUse','PostToolUseFailure','item.completed') THEN 2 ELSE 1 END AS input_priority,
+ WHEN type IN ('tool_result','PostToolUse','PostToolUseFailure','item.completed','AfterTool') THEN 2 ELSE 1 END AS input_priority,
  CASE WHEN channel = 'claude_hook' AND type = 'PostToolUseFailure' THEN 1
  WHEN channel = 'claude_hook' AND type = 'PostToolUse' THEN 0
+ WHEN channel = 'gemini_hook' AND type = 'AfterTool' THEN CASE WHEN json_type(body,'$.tool_response.error') = 'object' THEN 1 ELSE 0 END
  WHEN json_type(body,'$.isError') IN ('true','false') THEN json_extract(body,'$.isError')
  WHEN json_type(body,'$.result.isError') IN ('true','false') THEN json_extract(body,'$.result.isError')
  WHEN json_type(body,'$.tool_response.isError') IN ('true','false') THEN json_extract(body,'$.tool_response.isError')
@@ -614,6 +617,8 @@ const actionOutputSQL = `WITH source AS (
  WHEN 'tool_execution_update' THEN body -> '$.partialResult'
  WHEN 'PostToolUse' THEN body -> '$.tool_response'
  WHEN 'PostToolUseFailure' THEN body -> '$.error'
+ WHEN 'AfterTool' THEN CASE WHEN json_type(body,'$.tool_response.error.message') = 'text'
+ THEN body -> '$.tool_response.error.message' ELSE body -> '$.tool_response.llmContent' END
  WHEN 'item.completed' THEN CASE
  WHEN json_type(body,'$.item.aggregated_output') IS NOT NULL THEN body -> '$.item.aggregated_output'
  WHEN json_type(body,'$.item.result') IS NOT NULL THEN body -> '$.item.result'

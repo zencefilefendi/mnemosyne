@@ -34,6 +34,11 @@ var claudeEvents = []string{
 	"PostToolUse", "PostToolUseFailure", "SubagentStart", "SubagentStop", "Stop", "PreCompact",
 }
 
+// Gemini CLI hook events (0.6x). BeforeModel, AfterModel and
+// BeforeToolSelection are omitted: they carry the whole request, AfterModel
+// once per streamed chunk. Usage comes from the chat recording instead.
+var geminiEvents = []string{"SessionStart", "SessionEnd", "BeforeAgent", "AfterAgent", "BeforeTool", "AfterTool", "PreCompress"}
+
 type hookSpec struct {
 	dir, file string
 	events    []string
@@ -43,6 +48,9 @@ var hookSpecs = map[string]hookSpec{
 	"codex": {".codex", "hooks.json", codexEvents},
 	// settings.local.json is Claude Code's per-machine, uncommitted layer.
 	"claude": {".claude", "settings.local.json", claudeEvents},
+	// Gemini CLI reads project hooks from .gemini/settings.json, and only in
+	// trusted folders.
+	"gemini": {".gemini", "settings.json", geminiEvents},
 }
 
 // hookCommand creates the pending receipt before invoking the recorder: a
@@ -58,8 +66,8 @@ func hookCommand(harness, executable, root string) string {
 		return hookMarker + "exec " + shellQuote(fast) + " " + harness + " " + shellQuote(root) + " " + shellQuote(executable)
 	}
 	failure := `"$status"`
-	if harness == "claude" {
-		failure = "1"
+	if harness == "claude" || harness == "gemini" {
+		failure = "1" // 2 would block the action
 	}
 	return hookMarker + `pending=
 if [ -n "${MNEMO_CAPTURE_STATUS_DIR:-}" ]; then
@@ -118,7 +126,7 @@ func Attach(root, harness, executable string) (string, error) {
 			}
 		}
 		return path, nil
-	case "codex", "claude":
+	case "codex", "claude", "gemini":
 		spec := hookSpecs[harness]
 		if err := ensureLocalDir(root, spec.dir); err != nil {
 			return "", err
@@ -152,6 +160,12 @@ func Attach(root, harness, executable string) (string, error) {
 				// These also harvest transcript usage; SessionEnd still runs
 				// during shutdown, so allow it the same budget.
 				timeout = 15
+			}
+			if harness == "gemini" {
+				if event == "AfterAgent" || event == "PreCompress" {
+					timeout = 15 // these also harvest usage
+				}
+				timeout *= 1000 // Gemini CLI timeouts are milliseconds
 			}
 			group, _ := json.Marshal(map[string]any{"hooks": []any{map[string]any{"type": "command", "command": command, "timeout": timeout}}})
 			groups = append(groups, group)
@@ -237,7 +251,7 @@ func Inspect(root, harness string) (map[string]any, error) {
 		if harness == "pi" {
 			result["trust_required"] = true
 		}
-	case "codex", "claude":
+	case "codex", "claude", "gemini":
 		spec := hookSpecs[harness]
 		path := filepath.Join(root, spec.dir, spec.file)
 		if err := inspectLocalParents(root, spec.dir); err != nil {

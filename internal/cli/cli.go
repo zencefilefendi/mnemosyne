@@ -233,6 +233,8 @@ func (a *App) open(ctx context.Context, write bool) (*store.Store, error) {
 
 const claudeCaptureNotice = "Claude Code records prompts, tool inputs and outputs, final assistant messages, and token usage from its transcript. These can contain secrets. Hooks load when a session starts; restart running sessions.\n"
 
+const geminiCaptureNotice = "Gemini CLI records prompts, tool inputs and outputs, and token usage from its chat recording; model replies are not stored. These can contain secrets. .gemini/settings.json now holds absolute paths: keep it out of shared commits if the project is shared. Project hooks run only in trusted folders; restart running sessions.\n"
+
 const piCaptureNotice = "Pi records user prompts, tool arguments and results, and model usage by default. These can contain secrets. Set MNEMO_PI_TOOLS=0 before starting Pi for metadata only, or MNEMO_PI_PROMPTS=0 or MNEMO_PI_USAGE=0 to omit those events.\n"
 
 func (a *App) init(ctx context.Context, args []string) error {
@@ -294,8 +296,8 @@ func (a *App) attach(ctx context.Context, args []string) error {
 		}
 		return a.print(map[string]string{"harness": "pi", "path": path, "state": "configured", "scope": "user"}, fmt.Sprintf("Configured Pi auto-capture: %s\n", terminalText(path, false))+piCaptureNotice)
 	}
-	if len(args) != 1 || (args[0] != "omp" && args[0] != "codex" && args[0] != "pi" && args[0] != "claude") {
-		return usage("attach requires pi, omp, codex, or claude")
+	if len(args) != 1 || (args[0] != "omp" && args[0] != "codex" && args[0] != "pi" && args[0] != "claude" && args[0] != "gemini") {
+		return usage("attach requires pi, omp, codex, claude, or gemini")
 	}
 	s, err := a.open(ctx, false)
 	if err != nil {
@@ -323,6 +325,9 @@ func (a *App) attach(ctx context.Context, args []string) error {
 	}
 	if args[0] == "claude" {
 		text += claudeCaptureNotice
+	}
+	if args[0] == "gemini" {
+		text += geminiCaptureNotice
 	}
 	return a.print(map[string]string{"harness": args[0], "path": path, "state": "configured"}, text)
 }
@@ -396,8 +401,8 @@ func (a *App) payload(file string) ([]byte, error) {
 // hook intentionally emits nothing on stdout: many hook events interpret stdout
 // as instructions to the model. A receipt here would alter the captured run.
 func (a *App) hook(ctx context.Context, args []string) error {
-	if len(args) != 1 || (args[0] != "codex" && args[0] != "claude") {
-		return usage("hook requires codex or claude")
+	if len(args) != 1 || (args[0] != "codex" && args[0] != "claude" && args[0] != "gemini") {
+		return usage("hook requires codex, claude or gemini")
 	}
 	harness := args[0]
 	raw, err := io.ReadAll(a.in)
@@ -416,6 +421,19 @@ func (a *App) hook(ctx context.Context, args []string) error {
 // spool drainer share it, so both paths record identical evidence. receivedAt
 // and spoolName come from a spool envelope; usage errors are permanent.
 func (a *App) recordHook(ctx context.Context, s *store.Store, harness string, raw []byte, capture, receivedAt, spoolName string) error {
+	if harness == "gemini" {
+		// AfterAgent repeats the model's whole reply; assistant text is never
+		// recorded (the boundary every harness keeps), so drop it here.
+		var event map[string]json.RawMessage
+		if json.Unmarshal(raw, &event) == nil && event != nil {
+			if _, ok := event["prompt_response"]; ok {
+				delete(event, "prompt_response")
+				if stripped, err := json.Marshal(event); err == nil {
+					raw = stripped
+				}
+			}
+		}
+	}
 	input, err := adapters.Normalize(harness, "", raw)
 	if err != nil {
 		return err
@@ -436,7 +454,7 @@ func (a *App) recordHook(ctx context.Context, s *store.Store, harness string, ra
 	switch harness {
 	case "codex":
 		fresh = input.Type == "SessionStart" && (fields.Source == "startup" || fields.Source == "resume" || fields.Source == "fork")
-	case "claude":
+	case "claude", "gemini":
 		// "compact" continues the same conversation; the others begin one.
 		fresh = input.Type == "SessionStart" && (fields.Source == "startup" || fields.Source == "resume" || fields.Source == "clear")
 	}
@@ -466,6 +484,20 @@ func (a *App) recordHook(ctx context.Context, s *store.Store, harness string, ra
 			fmt.Fprintln(a.err, "mnemo: claude usage harvest:", terminalText(harvestErr.Error(), false))
 		}
 	}
+	if harness == "gemini" && (input.Type == "AfterAgent" || input.Type == "SessionEnd" || input.Type == "PreCompress") {
+		project, err := s.Project(ctx)
+		harvestErr := err
+		if err == nil {
+			inputs, commit, err := adapters.HarvestGeminiUsage(fields.TranscriptPath, filepath.Join(project.Root, ".mnemo", "cursors"))
+			harvestErr = err
+			if err == nil {
+				harvestErr = storeHarvest(ctx, s, input, "gemini", adapters.GeminiUsageType, "", inputs, commit, record)
+			}
+		}
+		if harvestErr != nil {
+			fmt.Fprintln(a.err, "mnemo: gemini usage harvest:", terminalText(harvestErr.Error(), false))
+		}
+	}
 	// Only the hook's own event carries the spool receipt: harvested usage is
 	// deduplicated by message ID, so replaying it after a crash is harmless.
 	input.SpoolName = spoolName
@@ -484,11 +516,19 @@ func (a *App) harvestClaude(ctx context.Context, s *store.Store, hook model.Inpu
 	if err != nil {
 		return err
 	}
+	return storeHarvest(ctx, s, hook, "claude", adapters.ClaudeUsageType, agent, inputs, commit, record)
+}
+
+// storeHarvest stores harvested usage under the hook's source session, then
+// advances the cursor. Usage already stored by an earlier execution of the
+// same conversation is skipped; replays are duplicates, not errors.
+func storeHarvest(ctx context.Context, s *store.Store, hook model.Input, harness, usageType, agent string, inputs []model.Input, commit func() error,
+	record func(model.Input, store.SourceLifecycle) error) error {
 	ids := make([]string, len(inputs))
 	for i, in := range inputs {
 		ids[i] = in.SourceEventID
 	}
-	known, err := s.KnownSourceEvents(ctx, "claude", hook.SourceSessionID, agent, adapters.ClaudeUsageType, ids)
+	known, err := s.KnownSourceEvents(ctx, harness, hook.SourceSessionID, agent, usageType, ids)
 	if err != nil {
 		return err
 	}
@@ -624,7 +664,7 @@ func (a *App) doctor(ctx context.Context, args []string) error {
 		return err
 	}
 	configured := map[string]any{}
-	for _, h := range []string{"omp", "codex", "pi", "claude"} {
+	for _, h := range []string{"omp", "codex", "pi", "claude", "gemini"} {
 		state, err := adapters.Inspect(p.Root, h)
 		if err != nil {
 			return err
@@ -655,7 +695,7 @@ func (a *App) doctor(ctx context.Context, args []string) error {
 	if len(issues) > 0 {
 		fmt.Fprintf(&b, "Raw-only events: unsupported JSON=%d; duplicate keys=%d (inspect with events)\n", issues["unsupported_json"], issues["duplicate_json_key"])
 	}
-	for _, h := range []string{"omp", "codex", "pi", "claude"} {
+	for _, h := range []string{"omp", "codex", "pi", "claude", "gemini"} {
 		encoded, _ := json.Marshal(configured[h])
 		fmt.Fprintf(&b, "%s: %s; events in latest 10 sessions=%d\n", h, terminalText(string(encoded), false), observations[h])
 	}

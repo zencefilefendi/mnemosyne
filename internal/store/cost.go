@@ -56,6 +56,10 @@ func costProjection(scope string) string {
 	number("ephemeral_5m", "$.usage.cache_creation.ephemeral_5m_input_tokens")
 	number("ephemeral_1h", "$.usage.cache_creation.ephemeral_1h_input_tokens")
 	number("thinking_tokens", "$.usage.output_tokens_details.thinking_tokens")
+	// Gemini CLI gemini_usage: the chat recording's token counts.
+	for _, field := range []string{"input", "output", "cached", "thoughts", "tool", "total"} {
+		number("gemini_"+field, "$.tokens."+field)
+	}
 	fields = append(fields,
 		`'claude_server_use',EXISTS (SELECT 1 FROM json_each(body,'$.usage.server_tool_use') WHERE NOT (type = 'integer' AND value = 0))`,
 		`'claude_fallback_credit',coalesce(json_type(body,'$.usage.fallback_credit'),'null') <> 'null'`,
@@ -71,6 +75,8 @@ func costProjection(scope string) string {
 	fields = append(fields,
 		"'usage_type',coalesce(json_type(body,'$.message.usage'),'missing')",
 		"'native_usage_type',coalesce(json_type(body,'$.usage'),'missing')",
+		"'tokens_type',coalesce(json_type(body,'$.tokens'),'missing')",
+		`'unknown_gemini_usage',EXISTS (SELECT 1 FROM json_each(body,'$.tokens') WHERE key NOT IN ('input','output','cached','thoughts','tool','total'))`,
 		`'unknown_usage',EXISTS (SELECT 1 FROM json_each(body,'$.message.usage') WHERE key NOT IN ('input','output','cacheRead','cacheWrite','reasoningTokens','totalTokens','contextTokens','premiumRequests','orchestration','server','credits','cttl','cost')
  AND NOT (harness = 'pi' AND (key = 'reasoning' OR (key IN ('imageOutput','cacheWrite1h') AND type = 'integer' AND value = 0))))`,
 		`'unknown_native_usage',EXISTS (SELECT 1 FROM json_each(body,'$.usage') WHERE key NOT IN ('input_tokens','cached_input_tokens','output_tokens'))`,
@@ -106,7 +112,8 @@ func costProjection(scope string) string {
  OR (harness = 'codex' AND (type IN ('turn.started','turn.completed','turn.failed','turn.aborted') OR json_type(body,'$.hook_event_name') IS NOT NULL OR json_type(body,'$.usage') IS NOT NULL))
  OR (harness = 'pi' AND type = 'message_end' AND json_extract(body,'$.message.role') = 'assistant')
  OR (harness = 'claude' AND type = 'assistant_usage')
- OR (harness NOT IN ('omp','codex','pi','claude') AND (sequence = first_sequence OR json_type(body,'$.usage') IS NOT NULL OR json_type(body,'$.message.usage') IS NOT NULL))
+ OR (harness = 'gemini' AND type = 'gemini_usage')
+ OR (harness NOT IN ('omp','codex','pi','claude','gemini') AND (sequence = first_sequence OR json_type(body,'$.usage') IS NOT NULL OR json_type(body,'$.message.usage') IS NOT NULL))
  ORDER BY sequence`
 }
 
@@ -346,6 +353,9 @@ func (o costObservation) record() cost.Record {
 	if o.harness == "claude" && o.Type == "assistant_usage" {
 		return o.claudeRecord(r)
 	}
+	if o.harness == "gemini" && o.Type == "gemini_usage" {
+		return o.geminiRecord(r)
+	}
 	if o.harness == "omp" && (o.Type == "before_provider_request" || o.Type == "after_provider_response") {
 		r.RequestedModel = o.text("request_model")
 		costIssue(&r, "unresolved_request_observation")
@@ -357,8 +367,70 @@ func (o costObservation) record() cost.Record {
 	if o.harness == "codex" {
 		costIssue(&r, "codex_hook_usage_unsupported")
 	}
-	if o.harness != "omp" && o.harness != "codex" && o.harness != "pi" && o.harness != "claude" {
+	if o.harness != "omp" && o.harness != "codex" && o.harness != "pi" && o.harness != "claude" && o.harness != "gemini" {
 		costIssue(&r, "unsupported_harness")
+	}
+	return r
+}
+
+// geminiRecord accounts one Gemini response from Gemini CLI's recording,
+// in the Gemini API's usageMetadata terms: the prompt count includes cached
+// tokens, tool-use prompt tokens are further input, and thinking tokens are
+// billed as output beside the candidates. Implicit cache hits have no write
+// charge; explicit cache storage is billed by time and is not observed here.
+func (o costObservation) geminiRecord(r cost.Record) cost.Record {
+	r.Scope, r.State, r.Provider = "response", "completed", "google"
+	r.Model, r.ResponseID = o.text("native_model"), o.text("message_id")
+	if r.ResponseID != "" {
+		r.Identity = "stable"
+	} else {
+		costIssue(&r, "uncertain_response_identity")
+	}
+	if r.Model == "" {
+		costIssue(&r, "missing_model")
+	}
+	if o.text("tokens_type") != "object" {
+		costIssue(&r, "missing_usage")
+		return r
+	}
+	if o.present("unknown_gemini_usage") {
+		costIssue(&r, "unsupported_usage_fields")
+	}
+	prompt := o.counter(&r, "gemini_input", "input", true)
+	cached := o.counter(&r, "gemini_cached", "cache_read", false)
+	tool := o.counter(&r, "gemini_tool", "input", false)
+	candidates := o.counter(&r, "gemini_output", "output", true)
+	thoughts := o.counter(&r, "gemini_thoughts", "reasoning", false)
+	total := o.counter(&r, "gemini_total", "total", false)
+	value := func(p *int64) int64 {
+		if p == nil {
+			return 0
+		}
+		return *p
+	}
+	zero := int64(0)
+	r.Usage = &cost.Tokens{CacheWrite: &zero}
+	if prompt != nil {
+		if value(cached) > *prompt {
+			r.State = "invalid"
+			costIssue(&r, "cache_read_exceeds_input")
+		} else {
+			input := *prompt - value(cached) + value(tool)
+			cacheRead := value(cached)
+			r.Usage.Input, r.Usage.CacheRead = &input, &cacheRead
+		}
+	}
+	if candidates != nil {
+		output := *candidates + value(thoughts)
+		r.Usage.Output = &output
+		if thoughts != nil {
+			r.Usage.Reasoning = thoughts
+		}
+	}
+	if total != nil && *total > 0 && prompt != nil && candidates != nil &&
+		*total != *prompt+*candidates+value(thoughts)+value(tool) {
+		r.State = "invalid"
+		costIssue(&r, "inconsistent_total_tokens")
 	}
 	return r
 }

@@ -69,6 +69,12 @@ func Normalize(harness, sessionID string, raw []byte) (model.Input, error) {
 		in.TurnID = text(event, "prompt_id")
 		in.ToolCallID = text(event, "tool_use_id")
 		in.ToolName = text(event, "tool_name")
+	} else if harness == "gemini" {
+		// Gemini CLI hooks: Claude-like, but tool hooks carry no call ID; the
+		// recorder derives one (store/gemini.go).
+		in.Type = first(text(event, "hook_event_name"), in.Type)
+		in.SourceSessionID = text(event, "session_id")
+		in.ToolName = text(event, "tool_name")
 	} else if harness == "omp" || harness == "pi" {
 		in.SourceSessionID = first(text(event, "source_session_id"), text(event, "sessionId"), in.SourceSessionID)
 		in.AgentID = first(text(event, "agent_id"), in.AgentID)

@@ -280,6 +280,22 @@ func reportEventKind(harness, typ, item string) (string, bool) {
 			return "", true
 		}
 	}
+	if harness == "gemini" {
+		switch typ {
+		case "SessionStart":
+			return "session.started", true
+		case "SessionEnd":
+			return "session.ended", true
+		case "BeforeAgent":
+			return "turn.started", true
+		case "AfterAgent":
+			return "turn.ended", true
+		case "PreCompress":
+			return "compaction.before", true
+		case "BeforeTool", "AfterTool", "gemini_usage":
+			return "", true
+		}
+	}
 	if harness == "codex" {
 		switch typ {
 		case "SessionStart", "thread.started":

@@ -30,7 +30,7 @@ ALTER TABLE cost_observations ADD COLUMN agent_id TEXT NOT NULL DEFAULT '';
 ALTER TABLE cost_observations ADD COLUMN parent_agent_id TEXT NOT NULL DEFAULT '';
 ALTER TABLE cost_observations ADD COLUMN turn_id TEXT NOT NULL DEFAULT '';
 ALTER TABLE cost_observations ADD COLUMN type TEXT NOT NULL DEFAULT '';
-` + costIdentityFill
+` + costIdentityFill + geminiCallsIndex
 
 // costIdentityFill sets every cost row's identity from its event.
 const costIdentityFill = `UPDATE cost_observations SET (event_id, received_at, harness, source_session_id, source_timestamp,

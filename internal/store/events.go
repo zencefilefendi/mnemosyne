@@ -136,6 +136,13 @@ func (s *Store) recordEvent(ctx context.Context, tx *sql.Tx, in model.Input, fin
 			return model.Receipt{}, fmt.Errorf("look up source event identity: %w", err)
 		}
 	}
+	if in.Harness == "gemini" && in.ToolCallID == "" && (in.Type == "BeforeTool" || in.Type == "AfterTool") {
+		id, err := geminiCallID(ctx, tx, in.SourceSessionID, in.Type, in.ToolName, in.Payload)
+		if err != nil {
+			return model.Receipt{}, err
+		}
+		in.ToolCallID = id
+	}
 	receipt := model.Receipt{ID: model.NewID()}
 	receivedAt := model.Now()
 	if in.ReceivedAt != "" {

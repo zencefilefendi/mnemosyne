@@ -151,7 +151,7 @@ func commitSpoolFile(ctx context.Context, a *App, s *store.Store, root, name str
 		return spoolQuarantined, quarantine(root, name, err)
 	}
 	switch env.Harness {
-	case "claude", "codex":
+	case "claude", "codex", "gemini":
 		err = a.recordHook(ctx, s, env.Harness, payload, env.Session, env.ReceivedAt, name)
 	case "pi", "omp":
 		err = recordExtension(ctx, s, env, payload, name)
