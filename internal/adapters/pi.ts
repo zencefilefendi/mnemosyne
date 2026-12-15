@@ -1,13 +1,86 @@
 // mnemo-adapter=1
-import { spawnSync } from "node:child_process";
-import { randomUUID } from "node:crypto";
-import { lstatSync, mkdtempSync, readFileSync, rmdirSync } from "node:fs";
+import { spawn } from "node:child_process";
+import { randomBytes, randomUUID } from "node:crypto";
+import {
+  closeSync, fsyncSync, lstatSync, mkdirSync, mkdtempSync, openSync, readFileSync, renameSync, rmdirSync, unlinkSync, writeSync,
+} from "node:fs";
 import { dirname, isAbsolute, join } from "node:path";
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 
 const attachedProject = ""; // mnemo-project
 const attachedExecutable = "mnemo"; // mnemo-executable
 const instances = Symbol.for("mnemo.pi.instances");
+
+// Durable hand-off in the format mnemo-hook writes (spool envelope v2): the
+// file is fsynced and atomically renamed before the event returns, so the
+// agent never waits on SQLite. A detached drainer commits it.
+let lastName = 0n;
+function spoolWrite(project: string, envelope: Record<string, string>, payload: string): void {
+  const base = join(project, ".mnemo");
+  if (!lstatSync(base, { throwIfNoEntry: false })?.isDirectory()) throw new Error("project is not initialized");
+  const dir = join(base, "spool");
+  try {
+    mkdirSync(dir, { mode: 0o700 });
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
+  }
+  if (!lstatSync(dir).isDirectory()) throw new Error("spool is not a local directory");
+  // Names sort in receipt order, also within one millisecond.
+  let ns = BigInt(Date.now()) * 1000000n;
+  if (ns <= lastName) ns = lastName + 1n;
+  lastName = ns;
+  const fields: Record<string, string | number> = { v: 2, received_at: new Date(Number(ns / 1000000n)).toISOString() };
+  for (const [key, value] of Object.entries(envelope)) if (value) fields[key] = value;
+  const data = Buffer.from(JSON.stringify(fields) + "\n" + payload);
+  const name = `${ns.toString().padStart(19, "0")}-${randomBytes(8).toString("hex")}.${envelope.harness}.json`;
+  const tmp = join(dir, ".tmp-" + randomBytes(8).toString("hex"));
+  const fd = openSync(tmp, "wx", 0o600);
+  try {
+    for (let offset = 0; offset < data.length;) offset += writeSync(fd, data, offset);
+    fsyncSync(fd);
+  } catch (error) {
+    closeSync(fd);
+    unlinkSync(tmp);
+    throw error;
+  }
+  closeSync(fd);
+  renameSync(tmp, join(dir, name));
+  try {
+    const handle = openSync(dir, "r");
+    try { fsyncSync(handle); } finally { closeSync(handle); }
+  } catch {
+    // Directory fsync is unsupported on some filesystems; the file is synced.
+  }
+}
+
+// Start a drainer at most once a second, with a trailing start so the last
+// event of a burst is never left waiting. A running drainer holds the lock
+// and the new one exits at once; drainers re-scan after releasing it.
+function drainer(bin: string) {
+  let last = 0;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const start = (project: string) => {
+    last = Date.now();
+    const env = { ...process.env };
+    delete env.MNEMO_SESSION_ID; // A drainer serves every session.
+    try {
+      spawn(bin, ["--project", project, "drain"], { detached: true, stdio: "ignore", env }).on("error", () => {}).unref();
+    } catch {
+      // Best effort: the file is durable and the next start commits it.
+    }
+  };
+  return (project: string, now = false) => {
+    const wait = 1000 - (Date.now() - last);
+    if (now || wait <= 0) {
+      if (timer) clearTimeout(timer);
+      timer = undefined;
+      start(project);
+    } else if (!timer) {
+      timer = setTimeout(() => { timer = undefined; start(project); }, wait);
+      timer.unref?.();
+    }
+  };
+}
 
 // Discovery never creates a directory or follows a recorder symlink.
 function discover(cwd: string): string {
@@ -51,6 +124,7 @@ export default function mnemo(pi: ExtensionAPI) {
   const offMarker = "mnemo.capture-off.v1";
   const onMarker = "mnemo.capture-on.v1";
   let disabled = false;
+  const kick = drainer(bin);
   function record(ctx: ExtensionContext, event: Record<string, unknown>) {
     if (!project || disabled) return;
     try {
@@ -65,15 +139,15 @@ export default function mnemo(pi: ExtensionAPI) {
   }
   function ingest(ctx: ExtensionContext, event: Record<string, unknown>) {
     const pending = statusDir && mkdtempSync(join(statusDir, "pi-"));
-    const result = spawnSync(bin, ["--project", project, "ingest", "--harness", "pi", "--session", session,
-      "--source-session", ctx.sessionManager.getSessionId(), "--cwd", ctx.cwd], {
-      input: JSON.stringify(event), stdio: ["pipe", "ignore", "ignore"], timeout: 10000,
-    });
-    if (result.error || result.status !== 0) {
+    try {
+      spoolWrite(project, { harness: "pi", session, source_session: ctx.sessionManager.getSessionId(), cwd: ctx.cwd },
+        JSON.stringify(event));
+    } catch (error) {
       process.stderr.write(`mnemo: failed to record ${event.type}\n`);
-      throw new Error(`mnemo: failed to record ${event.type}`);
+      throw new Error(`mnemo: failed to record ${event.type}`, { cause: error });
     }
     if (pending) rmdirSync(pending);
+    kick(project, event.type === "session_shutdown");
   }
   pi.on("session_start", (e, ctx) => {
     if (auto) {

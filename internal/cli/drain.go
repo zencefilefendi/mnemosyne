@@ -8,6 +8,7 @@ import (
 	"strconv"
 	"time"
 
+	"github.com/zencefilefendi/mnemosyne/internal/adapters"
 	"github.com/zencefilefendi/mnemosyne/internal/model"
 	"github.com/zencefilefendi/mnemosyne/internal/spool"
 	"github.com/zencefilefendi/mnemosyne/internal/store"
@@ -152,6 +153,8 @@ func commitSpoolFile(ctx context.Context, a *App, s *store.Store, root, name str
 	switch env.Harness {
 	case "claude", "codex":
 		err = a.recordHook(ctx, s, env.Harness, payload, env.Session, env.ReceivedAt, name)
+	case "pi", "omp":
+		err = recordExtension(ctx, s, env, payload, name)
 	default:
 		err = fmt.Errorf("unsupported spooled harness %q", env.Harness)
 	}
@@ -164,6 +167,33 @@ func commitSpoolFile(ctx context.Context, a *App, s *store.Store, root, name str
 		return spoolRetry, err
 	}
 	return spoolCommitted, spool.Remove(root, name)
+}
+
+// recordExtension commits an observation an extension harness spooled: the
+// envelope carries what mnemo ingest took as flags.
+func recordExtension(ctx context.Context, s *store.Store, env spool.Envelope, payload []byte, name string) error {
+	if env.Session == "" {
+		return usage("%s spool file has no capture session", env.Harness)
+	}
+	input, err := adapters.Normalize(env.Harness, env.Session, payload)
+	if err != nil {
+		return err
+	}
+	if env.SourceSession != "" {
+		input.SourceSessionID = env.SourceSession
+	}
+	if env.Cwd != "" {
+		input.WorkingDirectory = env.Cwd
+	}
+	if env.Agent != "" {
+		input.AgentID = env.Agent
+	}
+	if env.ParentAgent != "" {
+		input.ParentAgentID = env.ParentAgent
+	}
+	input.ReceivedAt, input.SpoolName = env.ReceivedAt, name
+	_, err = s.Record(ctx, input)
+	return err
 }
 
 func quarantine(root, name string, reason error) error {

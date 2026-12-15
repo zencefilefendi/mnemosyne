@@ -14,13 +14,19 @@ const bin = join(root, 'mnemo');
 execFileSync('go', ['build', '-o', bin, './cmd/mnemo'], { cwd: fileURLToPath(new URL('../../', import.meta.url)) });
 for (const key of Object.keys(process.env)) if (key.startsWith('MNEMO_')) delete process.env[key];
 process.env.PI_CODING_AGENT_DIR = join(root, 'pi-agent');
+process.env.MNEMO_DRAIN_IDLE_MS = '0'; // detached drainers exit when idle
 
 function fixture(name) {
   const cwd = join(root, name);
   mkdirSync(cwd);
-  const run = (...args) => execFileSync(bin, ['--project', cwd, ...args], { cwd, encoding: 'utf8' });
+  const raw = (...args) => execFileSync(bin, ['--project', cwd, ...args], { cwd, encoding: 'utf8' });
+  // Extensions spool and return; queries first commit what is queued.
+  const run = (...args) => {
+    if (!['init', 'attach'].includes(args[0])) raw('drain', '--wait');
+    return raw(...args);
+  };
   run('init', '--storage-only');
-  const events = () => JSON.parse(run('--json', 'events'));
+  const events = () => JSON.parse(run('--json', 'events', '--limit', '1000'));
   const listeners = new Map(), commands = new Map(), entries = [];
   let status;
   const api = {
@@ -264,4 +270,29 @@ test('omp preserves subagent identity and keeps failed acknowledgements pending'
   assert.throws(() => f.emit('message_end', { message: circular }), /capture failed/);
   f.emit('turn_end');
   assert.equal(readdirSync(pending).length, 1);
+});
+
+test('extensions return before the recorder commits and stay within a bounded latency', async () => {
+  const f = fixture('latency');
+  f.run('attach', 'pi');
+  const install = await load(join(f.cwd, '.pi/extensions/mnemo.ts'));
+  install(f.api);
+  f.emit('session_start');
+  const n = 200;
+  const started = process.hrtime.bigint();
+  for (let i = 0; i < n; i++) f.emit('turn_start', { turnIndex: i });
+  const perEvent = Number(process.hrtime.bigint() - started) / 1e6 / n;
+  f.emit('session_shutdown');
+  const events = f.events();
+  assert.equal(events.length, n + 2);
+  assert.deepEqual(events.slice(1, 4).map(e => e.payload.turnIndex), [0, 1, 2], 'receipt order is preserved');
+  assert.equal(events[1].source_session_id, 'latency');
+  assert.equal(events[1].working_directory, f.cwd);
+  // Two fsyncs dominate. On macOS libuv issues F_FULLFSYNC (a drive cache
+  // flush, ~3 ms each); elsewhere fsync is sub-millisecond on SSDs. The
+  // synchronous recorder process this replaces took ~16 ms and could wait
+  // up to 10 s on a locked database; spooling never touches the database.
+  const budget = process.platform === 'darwin' ? 12 : 5;
+  assert(perEvent < budget, `per-event cost ${perEvent.toFixed(2)} ms`);
+  console.log(`# pi spool write: ${perEvent.toFixed(3)} ms/event`);
 });

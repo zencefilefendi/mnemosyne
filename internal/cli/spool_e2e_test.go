@@ -241,3 +241,39 @@ func TestDrainIsExactlyOnceAndQuarantinesPoison(t *testing.T) {
 		t.Fatalf("receipt time not preserved: %+v want %s", events, at.UTC().Format(time.RFC3339Nano))
 	}
 }
+
+// Extension harnesses put their identity in the envelope; drain applies it,
+// and a pi file without a capture session is quarantined, not retried.
+func TestDrainCommitsExtensionEnvelopes(t *testing.T) {
+	root := t.TempDir()
+	mustInvoke(t, root, "", "init", "--storage-only")
+	env := spool.Envelope{Harness: "omp", Session: "launch", SourceSession: "conv", Cwd: "/work", Agent: "child", ParentAgent: "parent"}
+	if _, err := spool.WriteEnvelope(root, env, []byte(`{"type":"turn_start","turnIndex":0}`), time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := spool.WriteEnvelope(root, spool.Envelope{Harness: "pi"}, []byte(`{"type":"turn_start"}`), time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	if code, _, _ := invoke(t, root, "", "drain", "--wait"); code != 0 {
+		t.Fatal("drain failed")
+	}
+	var events []struct {
+		SessionID     string `json:"session_id"`
+		SourceSession string `json:"source_session_id"`
+		Cwd           string `json:"working_directory"`
+		Agent         string `json:"agent_id"`
+		Parent        string `json:"parent_agent_id"`
+		Harness       string `json:"harness"`
+	}
+	if err := json.Unmarshal([]byte(mustInvoke(t, root, "", "--json", "events")), &events); err != nil {
+		t.Fatal(err)
+	}
+	if len(events) != 1 || events[0].SessionID != "launch" || events[0].SourceSession != "conv" || events[0].Cwd != "/work" ||
+		events[0].Agent != "child" || events[0].Parent != "parent" || events[0].Harness != "omp" {
+		t.Fatalf("events: %+v", events)
+	}
+	failed, _ := os.ReadDir(spool.FailedDir(root))
+	if len(failed) != 2 { // the file and its reason
+		t.Fatalf("quarantine: %v", failed)
+	}
+}

@@ -77,7 +77,9 @@ func TestReadRejectsForeignEnvelopes(t *testing.T) {
 	os.MkdirAll(Dir(root), 0700)
 	for name, body := range map[string]string{
 		"1-a.claude.json": "no newline",
-		"2-a.claude.json": `{"v":2,"harness":"claude","received_at":"2026-12-15T10:00:00Z"}` + "\n{}",
+		"2-a.claude.json": `{"v":3,"harness":"claude","received_at":"2026-12-15T10:00:00Z"}` + "\n{}",
+		"5-a.pi.json":     `{"v":1,"harness":"pi","received_at":"2026-12-15T10:00:00Z","cwd":"/x"}` + "\n{}",
+		"6-a.pi.json":     `{"v":2,"harness":"pi","received_at":"2026-12-15T10:00:00Z","agent":"a\nb"}` + "\n{}",
 		"3-a.claude.json": `{"v":1,"harness":"claude","received_at":"yesterday"}` + "\n{}",
 		"4-a.claude.json": `{"v":1,"harness":"claude","received_at":"2026-12-15T10:00:00Z","extra":1}` + "\n{}",
 	} {
@@ -92,7 +94,7 @@ func TestReadRejectsForeignEnvelopes(t *testing.T) {
 	if err := Quarantine(root, "1-a.claude.json", os.ErrInvalid); err != nil {
 		t.Fatal(err)
 	}
-	if names, _ := List(root); len(names) != 3 {
+	if names, _ := List(root); len(names) != 5 {
 		t.Fatalf("quarantined file still queued: %v", names)
 	}
 	reason, _ := os.ReadFile(filepath.Join(FailedDir(root), "1-a.claude.json.error"))
@@ -146,4 +148,29 @@ func TestMain(m *testing.M) {
 		os.Exit(0)
 	}
 	os.Exit(m.Run())
+}
+
+func TestVersion2EnvelopeRoundTripsIdentity(t *testing.T) {
+	root := project(t)
+	want := Envelope{Harness: "omp", Session: "launch", SourceSession: "conv", Cwd: "/work/dir", Agent: "child", ParentAgent: "parent"}
+	name, err := WriteEnvelope(root, want, []byte(`{"type":"turn_start"}`), time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, payload, err := Read(root, name)
+	if err != nil || string(payload) != `{"type":"turn_start"}` {
+		t.Fatal(err, string(payload))
+	}
+	want.Version, want.ReceivedAt = Version, got.ReceivedAt
+	if got != want {
+		t.Fatalf("%+v != %+v", got, want)
+	}
+	// Version 1 files written before the upgrade still drain.
+	os.WriteFile(filepath.Join(Dir(root), "0-old.claude.json"), []byte(`{"v":1,"harness":"claude","received_at":"2026-12-15T10:00:00Z"}`+"\n{}"), 0600)
+	if _, _, err := Read(root, "0-old.claude.json"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := WriteEnvelope(root, Envelope{Harness: "pi", Cwd: "a\x00b"}, nil, time.Now()); err == nil {
+		t.Fatal("accepted NUL in cwd")
+	}
 }

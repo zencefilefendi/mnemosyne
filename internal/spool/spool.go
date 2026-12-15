@@ -27,16 +27,35 @@ import (
 	"time"
 )
 
-// Version is the envelope format.
-const Version = 1
+// Version is the envelope format written; Read also accepts version 1.
+// Version 2 carries the source identity that extension harnesses (pi, omp)
+// know at receipt and hooks learn from the payload.
+const Version = 2
 
 // Envelope is the first line of a spool file; the original payload follows
 // byte-for-byte after the newline.
 type Envelope struct {
-	Version    int    `json:"v"`
-	Harness    string `json:"harness"`
-	Session    string `json:"session,omitempty"`
-	ReceivedAt string `json:"received_at"`
+	Version       int    `json:"v"`
+	Harness       string `json:"harness"`
+	Session       string `json:"session,omitempty"`
+	ReceivedAt    string `json:"received_at"`
+	SourceSession string `json:"source_session,omitempty"`
+	Cwd           string `json:"cwd,omitempty"`
+	Agent         string `json:"agent,omitempty"`
+	ParentAgent   string `json:"parent_agent,omitempty"`
+}
+
+// validIdentity bounds envelope identity fields: one line, bounded size.
+func (e Envelope) validIdentity() error {
+	for _, f := range []struct {
+		name, value string
+		limit       int
+	}{{"session", e.Session, 128}, {"source_session", e.SourceSession, 512}, {"cwd", e.Cwd, 4096}, {"agent", e.Agent, 512}, {"parent_agent", e.ParentAgent, 512}} {
+		if len(f.value) > f.limit || strings.ContainsAny(f.value, "\n\r\x00") {
+			return fmt.Errorf("invalid envelope %s", f.name)
+		}
+	}
+	return nil
 }
 
 // Dir is the spool directory of an initialized project.
@@ -90,20 +109,27 @@ func randomHex(n int) string {
 
 // Write durably stores one observation and returns its file name.
 func Write(root, harness, session string, payload []byte, now time.Time) (string, error) {
-	if !validHarness(harness) {
-		return "", fmt.Errorf("invalid harness %q", harness)
+	return WriteEnvelope(root, Envelope{Harness: harness, Session: session}, payload, now)
+}
+
+// WriteEnvelope is Write with source identity in the envelope.
+func WriteEnvelope(root string, env Envelope, payload []byte, now time.Time) (string, error) {
+	if !validHarness(env.Harness) {
+		return "", fmt.Errorf("invalid harness %q", env.Harness)
 	}
-	if len(session) > 128 || strings.ContainsAny(session, "\n\r") {
-		return "", errors.New("invalid capture session")
+	if err := env.validIdentity(); err != nil {
+		return "", err
 	}
 	dir, err := ensureDir(root)
 	if err != nil {
 		return "", err
 	}
-	header, err := json.Marshal(Envelope{Version: Version, Harness: harness, Session: session, ReceivedAt: now.UTC().Format(time.RFC3339Nano)})
+	env.Version, env.ReceivedAt = Version, now.UTC().Format(time.RFC3339Nano)
+	header, err := json.Marshal(env)
 	if err != nil {
 		return "", err
 	}
+	harness := env.Harness
 	name := fmt.Sprintf("%019d-%s.%s.json", now.UnixNano(), randomHex(8), harness)
 	tmp := filepath.Join(dir, ".tmp-"+randomHex(8))
 	f, err := os.OpenFile(tmp, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
@@ -182,8 +208,14 @@ func Read(root, name string) (Envelope, []byte, error) {
 	if err := decoder.Decode(&env); err != nil {
 		return Envelope{}, nil, fmt.Errorf("spool envelope: %w", err)
 	}
-	if env.Version != Version || !validHarness(env.Harness) {
+	if (env.Version != 1 && env.Version != Version) || !validHarness(env.Harness) {
 		return Envelope{}, nil, fmt.Errorf("unsupported spool envelope %+v", env)
+	}
+	if env.Version == 1 && (env.SourceSession != "" || env.Cwd != "" || env.Agent != "" || env.ParentAgent != "") {
+		return Envelope{}, nil, errors.New("version 1 envelope with version 2 fields")
+	}
+	if err := env.validIdentity(); err != nil {
+		return Envelope{}, nil, err
 	}
 	if _, err := time.Parse(time.RFC3339Nano, env.ReceivedAt); err != nil {
 		return Envelope{}, nil, fmt.Errorf("spool receipt time: %w", err)
