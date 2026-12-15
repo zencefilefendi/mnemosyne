@@ -156,7 +156,9 @@ func commitSpoolFile(ctx context.Context, a *App, s *store.Store, root, name str
 	case "pi", "omp":
 		err = recordExtension(ctx, s, env, payload, name)
 	default:
-		err = fmt.Errorf("unsupported spooled harness %q", env.Harness)
+		// No retry can make an unknown harness supported: quarantine it
+		// instead of blocking every later file behind it.
+		err = usage("unsupported spooled harness %q", env.Harness)
 	}
 	var invalid usageError
 	// Invalid input and identity conflicts cannot succeed on retry.

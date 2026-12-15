@@ -44,7 +44,7 @@ jobs:
           go test -count=1 -coverpkg=./internal/... -coverprofile=cover.out ./... >/dev/null
           total=$(go tool cover -func=cover.out | awk '/^total:/ {sub(/%/, "", $NF); print $NF}')
           echo "total statement coverage: ${total}%"
-          awk -v t="$total" 'BEGIN { exit !(t + 0 >= 82.0) }'
+          awk -v t="$total" 'BEGIN { exit !(t + 0 >= 85.0) }'
       - name: release config
         if: matrix.os == 'ubuntu-latest'
         run: go run github.com/goreleaser/goreleaser/v2@latest check
