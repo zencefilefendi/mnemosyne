@@ -55,9 +55,12 @@ are on the roadmap but **not implemented yet**.
 ## Development
 
 ```sh
-just check          # go test, node adapter tests, go vet
-go test -race ./...
+scripts/check.sh                 # full gate: gofmt, vet, race tests, node adapters, staticcheck, govulncheck, fuzz
+FUZZTIME=60s scripts/check.sh    # longer fuzzing
+go test -run ^$ -bench QueriesAtScale ./internal/store
 ```
+
+The GitHub workflow is manual-only for now; `scripts/check.sh` is the gate before every push.
 
 ## License
 

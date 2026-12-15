@@ -29,9 +29,13 @@
 
 ### Faz 0 — Altyapı ✅ (başlatıldı)
 - [x] Git, upstream taban commit'i, yeniden adlandırma
-- [x] CI: race, vet, staticcheck, govulncheck, gofmt, Node 24 adapter testleri (Linux + macOS)
-- [ ] Benchmark seti (`go test -bench`) + 100k/1M sentetik veri üreticisi
-- [ ] Fuzz hedefleri: `Normalize`, Codex hook çözümleme, outcomes JSON pointer, Codex JSONL akışı
+- [x] CI tanımı: race, vet, staticcheck, govulncheck, gofmt, Node 24 adapter testleri (Linux + macOS)
+- [x] Ölçek benchmark'ı: `go test -run ^$ -bench QueriesAtScale ./internal/store` (10k olay: arama 450 ms, özet 1,02 s; doğrusal büyüyor)
+- [ ] 1M olay sentetik veri üreticisi (Faz 1 ile)
+- [x] Fuzz: `Normalize`, hook temizleme (idempotans + sahiplik), fiyat kataloğu, ondalık round-trip, kanıt projeksiyonu
+- [ ] Fuzz: outcomes JSON pointer, Codex JSONL akışı
+- [x] Yerel kalite kapısı `scripts/check.sh` (GitHub Actions faturalandırma yüzünden kapalı, CI yalnızca manuel)
+- [x] Go toolchain 1.27.5'e sabitlendi (GO-2026-7038)
 
 ### Faz 3 — Claude Code adaptörü (öncelikli)
 - `.claude/settings.json` hook'ları: SessionStart, UserPromptSubmit, PreToolUse, PostToolUse,

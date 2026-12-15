@@ -2,6 +2,8 @@ module github.com/zencefilefendi/mnemosyne
 
 go 1.25.8
 
+toolchain go1.27.5
+
 require (
 	github.com/mattn/go-isatty v0.0.20
 	modernc.org/sqlite v1.49.1

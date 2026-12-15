@@ -1,9 +1,10 @@
 name: ci
 
+# Manual only: the repo is private on a Free plan and Actions is blocked by
+# billing (2026-12-15). Restore push/pull_request triggers once that changes;
+# until then scripts/check.sh is the gate.
 on:
-  push:
-    branches: [main]
-  pull_request:
+  workflow_dispatch:
 
 permissions:
   contents: read
