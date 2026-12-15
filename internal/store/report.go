@@ -280,6 +280,24 @@ func reportEventKind(harness, typ, item string) (string, bool) {
 			return "", true
 		}
 	}
+	if harness == "opencode" {
+		switch typ {
+		case "session.created":
+			return "session.started", true
+		case "session.deleted":
+			return "session.ended", true
+		case "chat.message":
+			return "turn.started", true
+		case "session.idle":
+			return "turn.ended", true
+		case "session.error":
+			return "turn.failed", true
+		case "session.compacted":
+			return "compaction.ended", true
+		case "tool.execute.before", "tool.execute.after", "tool.error", "assistant.usage":
+			return "", true
+		}
+	}
 	if harness == "gemini" {
 		switch typ {
 		case "SessionStart":

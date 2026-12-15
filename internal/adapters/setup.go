@@ -92,7 +92,7 @@ func SetupProject(root, bin string) (SetupResult, error) {
 	} else if string(data) != skillStub {
 		return result, fmt.Errorf("%w: refusing to overwrite existing skill %s", model.ErrConflict, path)
 	}
-	for _, name := range []string{"pi", "omp", "codex", "claude"} {
+	for _, name := range []string{"pi", "omp", "codex", "claude", "opencode"} {
 		if _, err := exec.LookPath(name); err != nil {
 			continue
 		}

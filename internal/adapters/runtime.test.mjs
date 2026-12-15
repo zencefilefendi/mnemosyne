@@ -296,3 +296,49 @@ test('extensions return before the recorder commits and stay within a bounded la
   assert(perEvent < budget, `per-event cost ${perEvent.toFixed(2)} ms`);
   console.log(`# pi spool write: ${perEvent.toFixed(3)} ms/event`);
 });
+
+test('opencode records calls, failures from part state, prompts and usage, once each', async () => {
+  const f = fixture('opencode');
+  f.run('attach', 'opencode');
+  const { MnemoPlugin } = await import(pathToFileURL(join(f.cwd, '.opencode/plugins/mnemo.ts')).href);
+  const hooks = await MnemoPlugin({ directory: f.cwd, worktree: f.cwd });
+  const sessionID = 'oc-1';
+  const event = (type, properties) => hooks.event({ event: { type, properties } });
+  await event('session.created', { info: { id: sessionID } });
+  await hooks['chat.message']({ sessionID, messageID: 'u1', model: { providerID: 'anthropic', modelID: 'claude-opus-5-5' } },
+    { message: {}, parts: [{ type: 'text', text: 'PROMPT' }, { type: 'text', text: 'SYNTHETIC', synthetic: true }, { type: 'file', url: 'x' }] });
+  await hooks['tool.execute.before']({ tool: 'bash', sessionID, callID: 'c1' }, { args: { command: 'pwd' } });
+  await hooks['tool.execute.after']({ tool: 'bash', sessionID, callID: 'c1', args: { command: 'pwd' } },
+    { title: 'pwd', output: '/work', metadata: { exit: 0 } });
+  await hooks['tool.execute.before']({ tool: 'read', sessionID, callID: 'c2' }, { args: { filePath: '/nope' } });
+  const failed = { type: 'tool', tool: 'read', callID: 'c2', id: 'p2', sessionID,
+    state: { status: 'error', input: { filePath: '/nope' }, error: 'File not found: /nope', time: { start: 1000, end: 1250 } } };
+  await event('message.part.updated', { part: failed });
+  await event('message.part.updated', { part: failed }); // repeated update: recorded once
+  await event('message.part.updated', { part: { ...failed, state: { ...failed.state, status: 'running' } } });
+  const assistant = { id: 'a1', sessionID, role: 'assistant', providerID: 'anthropic', modelID: 'claude-opus-5-5', cost: 0.0123,
+    tokens: { input: 100, output: 40, reasoning: 10, cache: { read: 5000, write: 200 } }, time: { created: 1 }, finish: 'stop' };
+  await event('message.updated', { info: assistant }); // not completed yet
+  await event('message.updated', { info: { ...assistant, time: { created: 1, completed: 2 } } });
+  await event('message.updated', { info: { ...assistant, time: { created: 1, completed: 2 } } });
+  await event('session.idle', { sessionID });
+  const events = f.events();
+  assert.deepEqual(events.map(e => e.type), ['session.created', 'chat.message', 'tool.execute.before', 'tool.execute.after',
+    'tool.execute.before', 'tool.error', 'assistant.usage', 'session.idle']);
+  assert(!JSON.stringify(events).includes('SYNTHETIC'));
+  assert.deepEqual(events[1].payload.text, ['PROMPT']);
+  assert.equal(events[0].source_session_id, sessionID);
+  const actions = JSON.parse(f.run('--json', 'actions'));
+  assert.deepEqual(actions.map(a => [a.tool_name, a.state, a.tool_error]), [['bash', 'result_observed', false], ['read', 'result_observed', true]]);
+  assert.equal(actions[0].exit_code, 0);
+  assert.equal(actions[1].reported_duration_ms, 250);
+  const failure = JSON.parse(f.run('--json', 'action', '--output', actions[1].id));
+  assert.equal(failure.output.text, 'File not found: /nope');
+  const cost = JSON.parse(f.run('--json', 'cost', '--session', events[0].session_id, '--details'));
+  assert.equal(cost.records.length, 1);
+  const r = cost.records[0];
+  assert.equal(r.provider, 'anthropic');
+  assert.equal(r.model, 'claude-opus-5-5');
+  assert.deepEqual([r.usage.input, r.usage.output, r.usage.reasoning, r.usage.cache_read, r.usage.cache_write], [100, 50, 10, 5000, 200]);
+  assert.equal(JSON.parse(r.reported_cost).total, 0.0123);
+});

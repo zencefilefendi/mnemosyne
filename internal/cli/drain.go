@@ -153,7 +153,7 @@ func commitSpoolFile(ctx context.Context, a *App, s *store.Store, root, name str
 	switch env.Harness {
 	case "claude", "codex", "gemini":
 		err = a.recordHook(ctx, s, env.Harness, payload, env.Session, env.ReceivedAt, name)
-	case "pi", "omp":
+	case "pi", "omp", "opencode":
 		err = recordExtension(ctx, s, env, payload, name)
 	default:
 		// No retry can make an unknown harness supported: quarantine it

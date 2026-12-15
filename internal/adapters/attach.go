@@ -19,6 +19,17 @@ var ompSource []byte
 //go:embed pi.ts
 var piSource []byte
 
+//go:embed opencode.ts
+var opencodeSource []byte
+
+// extensionDir is where a harness loads project extensions from.
+func extensionDir(harness string) (string, string) {
+	if harness == "opencode" {
+		return ".opencode", "plugins"
+	}
+	return "." + harness, "extensions"
+}
+
 const hookMarker = ": mnemo-adapter=1; "
 
 var codexEvents = []string{
@@ -99,12 +110,12 @@ func Attach(root, harness, executable string) (string, error) {
 		return "", fmt.Errorf("%w: executable contains NUL", model.ErrInvalid)
 	}
 	switch harness {
-	case "omp", "pi":
-		dir := "." + harness
-		if err := ensureLocalDir(root, dir, "extensions"); err != nil {
+	case "omp", "pi", "opencode":
+		dir, sub := extensionDir(harness)
+		if err := ensureLocalDir(root, dir, sub); err != nil {
 			return "", err
 		}
-		path := filepath.Join(root, dir, "extensions", "mnemo.ts")
+		path := filepath.Join(root, dir, sub, "mnemo.ts")
 		existing, err := readLocal(path)
 		if err != nil {
 			return "", err
@@ -115,8 +126,11 @@ func Attach(root, harness, executable string) (string, error) {
 		projectJSON, _ := json.Marshal(root)
 		executableJSON, _ := json.Marshal(executable)
 		template := ompSource
-		if harness == "pi" {
+		switch harness {
+		case "pi":
 			template = piSource
+		case "opencode":
+			template = opencodeSource
 		}
 		source := bytes.Replace(template, []byte(`const attachedProject = ""; // mnemo-project`), []byte("const attachedProject = "+string(projectJSON)+"; // mnemo-project"), 1)
 		source = bytes.Replace(source, []byte(`const attachedExecutable = "mnemo"; // mnemo-executable`), []byte("const attachedExecutable = "+string(executableJSON)+"; // mnemo-executable"), 1)
@@ -235,10 +249,10 @@ func Inspect(root, harness string) (map[string]any, error) {
 	}
 	result := map[string]any{"harness": harness, "configured": false, "trust": "not_checked", "runtime_verified": false}
 	switch harness {
-	case "omp", "pi":
-		dir := "." + harness
-		path := filepath.Join(root, dir, "extensions", "mnemo.ts")
-		if err := inspectLocalParents(root, dir, "extensions"); err != nil {
+	case "omp", "pi", "opencode":
+		dir, sub := extensionDir(harness)
+		path := filepath.Join(root, dir, sub, "mnemo.ts")
+		if err := inspectLocalParents(root, dir, sub); err != nil {
 			return nil, err
 		}
 		result["path"] = path
@@ -247,7 +261,10 @@ func Inspect(root, harness string) (map[string]any, error) {
 			return nil, err
 		}
 		result["configured"] = bytes.HasPrefix(data, []byte("// mnemo-adapter=1\n"))
-		result["discovery"] = "project cwd/" + dir + "/extensions; use explicit --extension for descendant launches"
+		result["discovery"] = "project cwd/" + dir + "/" + sub + "; use explicit --extension for descendant launches"
+		if harness == "opencode" {
+			result["discovery"] = "opencode loads .opencode/plugins/*.ts from the project"
+		}
 		if harness == "pi" {
 			result["trust_required"] = true
 		}

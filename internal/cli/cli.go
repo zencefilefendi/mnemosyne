@@ -296,8 +296,8 @@ func (a *App) attach(ctx context.Context, args []string) error {
 		}
 		return a.print(map[string]string{"harness": "pi", "path": path, "state": "configured", "scope": "user"}, fmt.Sprintf("Configured Pi auto-capture: %s\n", terminalText(path, false))+piCaptureNotice)
 	}
-	if len(args) != 1 || (args[0] != "omp" && args[0] != "codex" && args[0] != "pi" && args[0] != "claude" && args[0] != "gemini") {
-		return usage("attach requires pi, omp, codex, claude, or gemini")
+	if len(args) != 1 || (args[0] != "omp" && args[0] != "codex" && args[0] != "pi" && args[0] != "claude" && args[0] != "gemini" && args[0] != "opencode") {
+		return usage("attach requires pi, omp, codex, claude, gemini, or opencode")
 	}
 	s, err := a.open(ctx, false)
 	if err != nil {
@@ -328,6 +328,9 @@ func (a *App) attach(ctx context.Context, args []string) error {
 	}
 	if args[0] == "gemini" {
 		text += geminiCaptureNotice
+	}
+	if args[0] == "opencode" {
+		text += "opencode records prompts, tool arguments, results and failures, and model usage; assistant text is not stored. These can contain secrets. Plugins load when opencode starts.\n"
 	}
 	return a.print(map[string]string{"harness": args[0], "path": path, "state": "configured"}, text)
 }
@@ -664,7 +667,7 @@ func (a *App) doctor(ctx context.Context, args []string) error {
 		return err
 	}
 	configured := map[string]any{}
-	for _, h := range []string{"omp", "codex", "pi", "claude", "gemini"} {
+	for _, h := range []string{"omp", "codex", "pi", "claude", "gemini", "opencode"} {
 		state, err := adapters.Inspect(p.Root, h)
 		if err != nil {
 			return err
@@ -695,7 +698,7 @@ func (a *App) doctor(ctx context.Context, args []string) error {
 	if len(issues) > 0 {
 		fmt.Fprintf(&b, "Raw-only events: unsupported JSON=%d; duplicate keys=%d (inspect with events)\n", issues["unsupported_json"], issues["duplicate_json_key"])
 	}
-	for _, h := range []string{"omp", "codex", "pi", "claude", "gemini"} {
+	for _, h := range []string{"omp", "codex", "pi", "claude", "gemini", "opencode"} {
 		encoded, _ := json.Marshal(configured[h])
 		fmt.Fprintf(&b, "%s: %s; events in latest 10 sessions=%d\n", h, terminalText(string(encoded), false), observations[h])
 	}

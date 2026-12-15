@@ -7,6 +7,9 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
+
+	"github.com/zencefilefendi/mnemosyne/internal/spool"
 )
 
 // Gemini CLI hooks as Gemini CLI 0.6x emits them (field names from its
@@ -169,5 +172,37 @@ func TestAttachGeminiWritesProjectHooksInMilliseconds(t *testing.T) {
 	again, _ := os.ReadFile(filepath.Join(root, ".gemini", "settings.json"))
 	if string(again) != string(data) {
 		t.Fatal("attach is not idempotent")
+	}
+}
+
+func TestOpencodeSpoolDrainsIntoActions(t *testing.T) {
+	root := t.TempDir()
+	mustInvoke(t, root, "", "init", "--storage-only")
+	env := spool.Envelope{Harness: "opencode", Session: "exec", SourceSession: "oc", Cwd: root}
+	for _, payload := range []string{
+		`{"type":"session.created","sessionID":"oc"}`,
+		`{"type":"tool.execute.before","sessionID":"oc","tool":"bash","callID":"c1","args":{"command":"false"}}`,
+		`{"type":"tool.error","sessionID":"oc","tool":"bash","callID":"c1","input":{"command":"false"},"error":"exit 1","time":{"start":1,"end":21}}`,
+		`{"type":"session.error","sessionID":"oc","error":"APIError"}`,
+	} {
+		if _, err := spool.WriteEnvelope(root, env, []byte(payload), time.Now()); err != nil {
+			t.Fatal(err)
+		}
+	}
+	mustInvoke(t, root, "", "drain", "--wait")
+	var actions []struct {
+		Tool      string   `json:"tool_name"`
+		ToolError *bool    `json:"tool_error"`
+		Duration  *float64 `json:"reported_duration_ms"`
+	}
+	json.Unmarshal([]byte(mustInvoke(t, root, "", "--json", "actions")), &actions)
+	if len(actions) != 1 || actions[0].Tool != "bash" || !*actions[0].ToolError || *actions[0].Duration != 20 {
+		t.Fatalf("%+v", actions)
+	}
+	if out := mustInvoke(t, root, "", "summary", "exec"); !strings.Contains(out, "failed") && !strings.Contains(out, "error") {
+		t.Fatalf("session error not surfaced:\n%s", out)
+	}
+	if out := mustInvoke(t, root, "", "--json", "doctor"); !strings.Contains(out, `"opencode"`) {
+		t.Fatal("doctor does not report opencode")
 	}
 }

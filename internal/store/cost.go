@@ -60,6 +60,15 @@ func costProjection(scope string) string {
 	for _, field := range []string{"input", "output", "cached", "thoughts", "tool", "total"} {
 		number("gemini_"+field, "$.tokens."+field)
 	}
+	// opencode assistant.usage: input and output arrive as gemini_input and
+	// gemini_output (the same $.tokens paths); the rest is opencode's own.
+	number("oc_reasoning", "$.tokens.reasoning")
+	number("oc_cache_read", "$.tokens.cache.read")
+	number("oc_cache_write", "$.tokens.cache.write")
+	number("oc_cost", "$.cost")
+	text("oc_provider", "$.providerID")
+	text("oc_model", "$.modelID")
+	text("oc_message", "$.messageID")
 	fields = append(fields,
 		`'claude_server_use',EXISTS (SELECT 1 FROM json_each(body,'$.usage.server_tool_use') WHERE NOT (type = 'integer' AND value = 0))`,
 		`'claude_fallback_credit',coalesce(json_type(body,'$.usage.fallback_credit'),'null') <> 'null'`,
@@ -113,7 +122,8 @@ func costProjection(scope string) string {
  OR (harness = 'pi' AND type = 'message_end' AND json_extract(body,'$.message.role') = 'assistant')
  OR (harness = 'claude' AND type = 'assistant_usage')
  OR (harness = 'gemini' AND type = 'gemini_usage')
- OR (harness NOT IN ('omp','codex','pi','claude','gemini') AND (sequence = first_sequence OR json_type(body,'$.usage') IS NOT NULL OR json_type(body,'$.message.usage') IS NOT NULL))
+ OR (harness = 'opencode' AND type = 'assistant.usage')
+ OR (harness NOT IN ('omp','codex','pi','claude','gemini','opencode') AND (sequence = first_sequence OR json_type(body,'$.usage') IS NOT NULL OR json_type(body,'$.message.usage') IS NOT NULL))
  ORDER BY sequence`
 }
 
@@ -356,6 +366,9 @@ func (o costObservation) record() cost.Record {
 	if o.harness == "gemini" && o.Type == "gemini_usage" {
 		return o.geminiRecord(r)
 	}
+	if o.harness == "opencode" && o.Type == "assistant.usage" {
+		return o.opencodeRecord(r)
+	}
 	if o.harness == "omp" && (o.Type == "before_provider_request" || o.Type == "after_provider_response") {
 		r.RequestedModel = o.text("request_model")
 		costIssue(&r, "unresolved_request_observation")
@@ -367,7 +380,7 @@ func (o costObservation) record() cost.Record {
 	if o.harness == "codex" {
 		costIssue(&r, "codex_hook_usage_unsupported")
 	}
-	if o.harness != "omp" && o.harness != "codex" && o.harness != "pi" && o.harness != "claude" && o.harness != "gemini" {
+	if o.harness != "omp" && o.harness != "codex" && o.harness != "pi" && o.harness != "claude" && o.harness != "gemini" && o.harness != "opencode" {
 		costIssue(&r, "unsupported_harness")
 	}
 	return r
@@ -431,6 +444,45 @@ func (o costObservation) geminiRecord(r cost.Record) cost.Record {
 		*total != *prompt+*candidates+value(thoughts)+value(tool) {
 		r.State = "invalid"
 		costIssue(&r, "inconsistent_total_tokens")
+	}
+	return r
+}
+
+// opencodeRecord accounts one completed assistant message. opencode 1.19
+// stores input without cache reads or writes and output without reasoning
+// (Session.getUsage); reasoning is billed as output. Its own cost estimate,
+// from models.dev rates, is kept as the reported cost.
+func (o costObservation) opencodeRecord(r cost.Record) cost.Record {
+	r.Scope, r.State, r.Provider = "response", "completed", o.text("oc_provider")
+	r.Model, r.ResponseID = o.text("oc_model"), o.text("oc_message")
+	if r.ResponseID != "" {
+		r.Identity = "stable"
+	} else {
+		costIssue(&r, "uncertain_response_identity")
+	}
+	if r.Model == "" {
+		costIssue(&r, "missing_model")
+	}
+	if r.Provider == "" {
+		costIssue(&r, "missing_provider")
+	}
+	if o.text("tokens_type") != "object" {
+		costIssue(&r, "missing_usage")
+		return r
+	}
+	r.Usage = &cost.Tokens{Input: o.counter(&r, "gemini_input", "input", true),
+		CacheRead:  o.counter(&r, "oc_cache_read", "cache_read", true),
+		CacheWrite: o.counter(&r, "oc_cache_write", "cache_write", true),
+		Reasoning:  o.counter(&r, "oc_reasoning", "reasoning", false)}
+	if output := o.counter(&r, "gemini_output", "output", true); output != nil {
+		billed := *output
+		if r.Usage.Reasoning != nil {
+			billed += *r.Usage.Reasoning
+		}
+		r.Usage.Output = &billed
+	}
+	if reported := o.text("oc_cost"); reported != "" && o.text("oc_cost_type") != "missing" {
+		r.ReportedCost = `{"total":` + reported + `}`
 	}
 	return r
 }
