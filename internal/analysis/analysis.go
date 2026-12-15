@@ -52,10 +52,10 @@ func shape(arg string) string {
 		return "<hex>"
 	case numRe.MatchString(arg):
 		return "<n>"
+	case !strings.ContainsAny(arg, " \n\t") && pathRe.MatchString(arg):
+		return "<path>" // before the length rule: absolute paths are long
 	case strings.ContainsAny(arg, " \n\t") || len(arg) > 40:
 		return "<text>"
-	case pathRe.MatchString(arg):
-		return "<path>"
 	case len(arg) > 24:
 		return "<arg>"
 	}
@@ -244,16 +244,42 @@ type Pattern struct {
 	sessionSet map[string]bool
 }
 
-// Patterns mines contiguous signature sequences of length minLen..maxLen
-// that occur in at least minSessions sessions. Immediate repeats of one
-// signature are collapsed first (retries are loops, not workflow), and a
-// pattern is dropped when a longer one covers it in as many sessions.
-func Patterns(actions []Action, minLen, maxLen, minSessions int) []Pattern {
+// Primitives are inspection commands every session interleaves with real
+// work; mined as workflow steps they drown it (seen on real history).
+var Primitives = []string{"Bash:cat", "Bash:sed", "Bash:grep", "Bash:rg", "Bash:head", "Bash:tail", "Bash:ls", "Bash:find", "Bash:echo", "Bash:wc", "Bash:pwd", "Bash:which", "Bash:file", "Bash:stat", "Bash:tree", "Bash:sort", "Bash:uniq", "Bash:awk", "Bash:diff", "Bash:jq"}
+
+// PatternOptions selects the granularity and the tools to ignore.
+type PatternOptions struct {
+	// ByFamily mines coarse families (Bash:go test) instead of signatures;
+	// real shell commands rarely repeat verbatim, workflows do.
+	ByFamily bool
+	// Exclude drops tools that are harness plumbing, not work (ToolSearch).
+	Exclude map[string]bool
+}
+
+// Patterns mines contiguous sequences of length minLen..maxLen that occur in
+// at least minSessions sessions. Immediate repeats are collapsed first
+// (retries are loops, not workflow), and a pattern is dropped when a longer
+// one covers it in as many sessions.
+func Patterns(actions []Action, minLen, maxLen, minSessions int, opts ...PatternOptions) []Pattern {
+	var o PatternOptions
+	if len(opts) > 0 {
+		o = opts[0]
+	}
+	label := func(s Step) string {
+		if o.ByFamily {
+			return s.Family
+		}
+		return s.Signature
+	}
 	grams := map[string]*Pattern{}
 	for _, stream := range streams(actions) {
 		var collapsed []Step
 		for _, s := range stream {
-			if len(collapsed) > 0 && collapsed[len(collapsed)-1].Signature == s.Signature {
+			if o.Exclude[s.Tool] || o.Exclude[s.Family] {
+				continue
+			}
+			if len(collapsed) > 0 && label(collapsed[len(collapsed)-1]) == label(s) {
 				continue
 			}
 			collapsed = append(collapsed, s)
@@ -264,7 +290,10 @@ func Patterns(actions []Action, minLen, maxLen, minSessions int) []Pattern {
 				sigs := make([]string, n)
 				ids := make([]string, n)
 				for k, s := range window {
-					sigs[k], ids[k] = s.Signature, s.ID
+					sigs[k], ids[k] = label(s), s.ID
+				}
+				if periodic(sigs) {
+					continue // ABAB is AB repeated; AB is counted on its own.
 				}
 				key := strings.Join(sigs, "\x00")
 				p := grams[key]
@@ -287,7 +316,13 @@ func Patterns(actions []Action, minLen, maxLen, minSessions int) []Pattern {
 	for _, p := range grams {
 		p.Sessions = len(p.sessionSet)
 		if p.Sessions >= minSessions {
-			p.score = p.Sessions * len(p.Signatures)
+			// Distinct steps, not length: a varied workflow outranks one
+			// step alternating with another.
+			distinct := map[string]bool{}
+			for _, s := range p.Signatures {
+				distinct[s] = true
+			}
+			p.score = p.Sessions * len(distinct)
 			out = append(out, p)
 		}
 	}
@@ -320,4 +355,22 @@ func Patterns(actions []Action, minLen, maxLen, minSessions int) []Pattern {
 		return strings.Join(kept[i].Signatures, "\x00") < strings.Join(kept[j].Signatures, "\x00")
 	})
 	return kept
+}
+
+// periodic reports whether seq is a shorter sequence repeated: some period
+// p < len(seq) with seq[i] == seq[i-p] throughout and at least two periods.
+func periodic(seq []string) bool {
+	for p := 1; 2*p <= len(seq); p++ {
+		ok := true
+		for i := p; i < len(seq); i++ {
+			if seq[i] != seq[i-p] {
+				ok = false
+				break
+			}
+		}
+		if ok {
+			return true
+		}
+	}
+	return false
 }

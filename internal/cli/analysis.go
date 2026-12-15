@@ -76,26 +76,42 @@ func (a *App) patterns(ctx context.Context, args []string) error {
 	minLen := f.Int("min-length", 2, "shortest sequence")
 	maxLen := f.Int("max-length", 5, "longest sequence")
 	limit := f.Int("limit", 15, "maximum patterns shown")
+	by := f.String("by", "family", "family (Bash:go test) or signature (arguments shaped)")
+	exclude := executionFlags{"ToolSearch", "TodoWrite", "TodoRead"}
+	f.Var(&exclude, "exclude", "tool or family to ignore (repeatable; defaults: ToolSearch, TodoWrite, TodoRead)")
+	primitives := f.Bool("include-primitives", false, "keep inspection commands (cat, sed, grep, ls, ...) as steps")
 	if err := parse(f, args); err != nil {
 		return err
 	}
-	if f.NArg() != 0 || *minSessions < 1 || *minLen < 1 || *maxLen < *minLen || *maxLen > 12 || *limit < 1 {
-		return usage("patterns takes no positional arguments; 1 <= --min-length <= --max-length <= 12")
+	if f.NArg() != 0 || *minSessions < 1 || *minLen < 1 || *maxLen < *minLen || *maxLen > 12 || *limit < 1 || (*by != "family" && *by != "signature") {
+		return usage("patterns takes no positional arguments; 1 <= --min-length <= --max-length <= 12; --by family|signature")
+	}
+	opts := analysis.PatternOptions{ByFamily: *by == "family", Exclude: map[string]bool{}}
+	for _, tool := range exclude {
+		opts.Exclude[tool] = true
+	}
+	if !*primitives {
+		for _, family := range analysis.Primitives {
+			opts.Exclude[family] = true
+		}
 	}
 	actions, bound, err := a.analysisInput(ctx, f, sessions, *through)
 	if err != nil {
 		return err
 	}
-	all := analysis.Patterns(actions, *minLen, *maxLen, *minSessions)
+	all := analysis.Patterns(actions, *minLen, *maxLen, *minSessions, opts)
 	shown := all[:min(len(all), *limit)]
 	var b strings.Builder
-	fmt.Fprintf(&b, "%d recurring sequences in %d actions (through=%d), each in %d+ sessions. Candidates for a deterministic tool:\n", len(all), len(actions), bound, *minSessions)
+	fmt.Fprintf(&b, "%d recurring %s sequences in %d actions (through=%d), each in %d+ sessions. Candidates for a deterministic tool:\n", len(all), *by, len(actions), bound, *minSessions)
 	for i, p := range shown {
 		fmt.Fprintf(&b, "\n%d. %d sessions, %d occurrences\n", i+1, p.Sessions, p.Count)
 		for _, sig := range p.Signatures {
 			fmt.Fprintf(&b, "   → %s\n", terminalText(sig, false))
 		}
 		fmt.Fprintf(&b, "   evidence: %s\n", strings.Join(p.Examples[0], " "))
+		if len(p.Previews) > 0 && p.Previews[0] != "" {
+			fmt.Fprintf(&b, "   e.g. %s\n", terminalText(p.Previews[0], false))
+		}
 	}
 	return a.print(map[string]any{"through_sequence": bound, "actions": len(actions), "patterns": shown, "total": len(all)}, b.String())
 }

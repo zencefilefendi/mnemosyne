@@ -73,9 +73,16 @@ func TestAnalysisCommandsEndToEnd(t *testing.T) {
 	if err := json.Unmarshal([]byte(mustInvoke(t, root, "", "--json", "patterns")), &patterns); err != nil {
 		t.Fatal(err)
 	}
-	want := "Bash:git status|Bash:go test <path>|Bash:go vet <path>|Bash:curl -s <url>"
+	want := "Bash:git status|Bash:go test|Bash:go vet|Bash:curl"
 	if len(patterns.Patterns) == 0 || strings.Join(patterns.Patterns[0].Signatures, "|") != want || patterns.Patterns[0].Sessions != 2 {
-		t.Fatalf("patterns: %+v", patterns)
+		t.Fatalf("family patterns: %+v", patterns)
+	}
+	if err := json.Unmarshal([]byte(mustInvoke(t, root, "", "--json", "patterns", "--by", "signature")), &patterns); err != nil {
+		t.Fatal(err)
+	}
+	want = "Bash:git status|Bash:go test <path>|Bash:go vet <path>|Bash:curl -s <url>"
+	if len(patterns.Patterns) == 0 || strings.Join(patterns.Patterns[0].Signatures, "|") != want {
+		t.Fatalf("signature patterns: %+v", patterns)
 	}
 
 	scope := filepath.Join(t.TempDir(), "scope.json")

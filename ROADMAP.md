@@ -111,7 +111,11 @@ bunun 5,3 ms'si modernc libc'nin netdb init'i). Kabukla spool 33 ms tuttu (her h
   kapsam dosyası (host, `*.alan`, IP, CIDR; deny önce), `--fail-on-violation` → çıkış 5
 - [x] Gerçek veride bulunan hata: maskelenmiş parolalı URL'ler `net/url` tarafından reddediliyordu → hedef gizleniyordu; elle authority ayrıştırma
 - [x] Testler + fuzz (kabuk/hedef çıkarımı asla panik yapmıyor, yalnızca geçerli host üretiyor)
-- [ ] `mnemo import claude`: mevcut `~/.claude/projects/*.jsonl` geçmişini geriye dönük içe aktarma (analizleri anında değerli kılar)
+- [x] `mnemo import claude`: geçmiş transcript'leri hook olaylarıyla aynı biçimde içe aktarma (alt ajanlar, kullanım, maskeleme, zincir);
+  canlı yakalanmışlar atlanır, tekrar aktarma yalnızca yenileri ekler, aktif oturumlar atlanır
+- [x] Gerçek geçmişte (14 oturum, ~24k olay) doğrulandı ve bulunan sorunlar düzeltildi:
+  redaksiyon 2 → 57 MB/s (tetikleyici pencereleri), aktarım 119 → 28 s, tekrar 58 → 1,1 s (hazır ifadeler, yazıcıda büyük önbellek,
+  mmap yalnız okuyucularda), RFC3339 kesirli saniye sıralama hatası, patterns: aile düzeyi + periyodik/ilkel eleme
 - [ ] `mnemo diff`: iki oturumun eylem bazında karşılaştırması
 - [ ] Kararlı SQL view'ları (`v_actions`, `v_usage`) resmi sorgu API'si olarak
 

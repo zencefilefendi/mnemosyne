@@ -53,11 +53,29 @@ mnemo doctor
 mnemo skill                        # guide for agents
 ```
 
+## Import past conversations
+
+Claude Code keeps every conversation as a transcript under `~/.claude/projects`.
+`mnemo import claude` reconstructs the ones that ran in this project (or under
+`--cwd DIR`) as the same events hooks record, so every analysis works on your
+history from day one:
+
+```sh
+mnemo import claude --dry-run    # what would be imported
+mnemo import claude              # prompts, tool calls and results, subagents, token usage
+```
+
+System prompts, thinking and assistant text are not imported, the same
+boundary live capture keeps; credentials are redacted and events chained as
+usual. Conversations already captured live are skipped, re-running adds only
+new events, and a transcript modified in the last few minutes is treated as
+still running and skipped unless `--include-active`.
+
 ## Analyze
 
 ```sh
 mnemo loops                      # where an agent failed one kind of action repeatedly, and what finally worked
-mnemo patterns                   # action sequences recurring across sessions: deterministic-tool candidates
+mnemo patterns                   # workflows recurring across sessions: deterministic-tool candidates
 mnemo targets --scope roe.json   # hosts/IPs/URLs touched, checked against rules of engagement
 mnemo targets --scope roe.json --fail-on-violation   # exit 5 on any out-of-scope or denied target
 ```

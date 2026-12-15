@@ -23,6 +23,7 @@ import (
 	"regexp"
 	"sort"
 	"strings"
+	"unicode/utf8"
 )
 
 // Finding is one redacted secret. It never contains the secret.
@@ -39,6 +40,73 @@ type detector struct {
 	// generic detectors match by context, not format: the value must also
 	// look machine-generated, so code like token = makeToken() survives.
 	generic bool
+}
+
+// triggers are lowercase ASCII substrings, at least one of which every match
+// contains. The regex runs only in a window around each trigger (or over
+// the whole text for whole detectors), which keeps megabyte tool outputs
+// cheap: running every pattern over every byte measured 2 MB/s.
+var triggers = map[string][]string{
+	"private_key":           {"-----begin"},
+	"anthropic_key":         {"sk-ant-"},
+	"openai_key":            {"sk-"},
+	"github_token":          {"ghp_", "gho_", "ghu_", "ghs_", "ghr_", "github_pat_"},
+	"gitlab_token":          {"glpat-"},
+	"aws_access_key":        {"akia", "asia", "abia", "acca"},
+	"google_api_key":        {"aiza"},
+	"slack_token":           {"xox"},
+	"stripe_key":            {"_live_", "_test_"},
+	"npm_token":             {"npm_"},
+	"huggingface_token":     {"hf_"},
+	"jwt":                   {"eyj"},
+	"bearer_token":          {"bearer"},
+	"url_password":          {"://"},
+	"credential_assignment": {"password", "passwd", "pwd", "secret", "token", "apikey", "api_key", "api-key", "accesskey", "access_key", "access-key", "privatekey", "private_key", "private-key"},
+}
+
+// whole detectors can be longer than a window.
+var whole = map[string]bool{"private_key": true}
+
+const windowBefore, windowAfter = 96, 4096
+
+func asciiLower(s string) string {
+	b := []byte(s)
+	for i, c := range b {
+		if c >= 'A' && c <= 'Z' {
+			b[i] = c + 32
+		}
+	}
+	return string(b)
+}
+
+// windows returns merged [start, end) ranges around trigger occurrences.
+func windows(lower string, keys []string) [][2]int {
+	var ranges [][2]int
+	for _, k := range keys {
+		for from := 0; ; {
+			i := strings.Index(lower[from:], k)
+			if i < 0 {
+				break
+			}
+			at := from + i
+			ranges = append(ranges, [2]int{max(0, at-windowBefore), min(len(lower), at+len(k)+windowAfter)})
+			from = at + len(k)
+		}
+	}
+	if len(ranges) < 2 {
+		return ranges
+	}
+	sort.Slice(ranges, func(i, j int) bool { return ranges[i][0] < ranges[j][0] })
+	merged := ranges[:1]
+	for _, r := range ranges[1:] {
+		last := &merged[len(merged)-1]
+		if r[0] <= last[1] {
+			last[1] = max(last[1], r[1])
+		} else {
+			merged = append(merged, r)
+		}
+	}
+	return merged
 }
 
 // Ordered from most to least specific; overlapping matches keep the first.
@@ -95,6 +163,26 @@ func New(key []byte, disabled []string) (*Redactor, error) {
 	return r, nil
 }
 
+// mayMatch reports whether any enabled detector's trigger occurs in b,
+// ignoring ASCII case. Existing markers also count: they must be protected.
+func (r *Redactor) mayMatch(b []byte) bool {
+	lower := asciiLower(string(b))
+	if strings.Contains(lower, "[redacted:") {
+		return true
+	}
+	for _, d := range detectors {
+		if r.disabled[d.name] {
+			continue
+		}
+		for _, t := range triggers[d.name] {
+			if strings.Contains(lower, t) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
 // Detectors lists detector names.
 func Detectors() []string {
 	names := make([]string, len(detectors))
@@ -123,11 +211,38 @@ func (r *Redactor) Text(s string) (string, []Finding) {
 		protected = append(protected, span{m[0], m[1], ""})
 	}
 	spans := append([]span(nil), protected...)
+	lower := asciiLower(s)
 	for _, d := range detectors {
 		if r.disabled[d.name] {
 			continue
 		}
-		for _, m := range d.re.FindAllStringSubmatchIndex(s, -1) {
+		ranges := windows(lower, triggers[d.name])
+		if len(ranges) == 0 {
+			continue
+		}
+		if whole[d.name] {
+			ranges = [][2]int{{0, len(s)}}
+		}
+		var matches [][]int
+		for _, w := range ranges {
+			// Window edges may split a UTF-8 sequence; widen to rune starts.
+			start, end := w[0], w[1]
+			for start > 0 && !utf8.RuneStart(s[start]) {
+				start--
+			}
+			for end < len(s) && !utf8.RuneStart(s[end]) {
+				end++
+			}
+			for _, m := range d.re.FindAllStringSubmatchIndex(s[start:end], -1) {
+				for k := range m {
+					if m[k] >= 0 {
+						m[k] += start
+					}
+				}
+				matches = append(matches, m)
+			}
+		}
+		for _, m := range matches {
 			start, end := m[2*d.group], m[2*d.group+1]
 			if start < 0 || placeholder.MatchString(s[start:end]) || strings.HasPrefix(s[start:end], "[REDACTED:") {
 				continue
@@ -189,6 +304,12 @@ func (r *Redactor) JSON(raw []byte) ([]byte, []Finding, error) {
 			end++
 		}
 		literal := raw[i : end+1]
+		// Skip decoding literals that cannot contain a match: no trigger in
+		// the raw bytes, and no \u escape that could spell one.
+		if !bytes.Contains(literal, []byte(`\u`)) && !r.mayMatch(literal) {
+			i = end
+			continue
+		}
 		var value string
 		if err := json.Unmarshal(literal, &value); err != nil {
 			return raw, nil, err

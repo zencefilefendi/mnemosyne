@@ -155,3 +155,11 @@ func TestTargetsAreExtractedPreciselyAndScoped(t *testing.T) {
 		t.Error("wildcard matched the apex domain")
 	}
 }
+
+func TestPeriodicSequencesAreNotPatterns(t *testing.T) {
+	for seq, want := range map[string]bool{"A B A B": true, "A B A": false, "A B A B A": true, "A A": true, "A B C A B": false, "A B C": false} {
+		if got := periodic(strings.Fields(seq)); got != want {
+			t.Errorf("%q: %v", seq, got)
+		}
+	}
+}

@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/zencefilefendi/mnemosyne/internal/model"
@@ -31,6 +32,8 @@ type Store struct {
 	writable bool
 	// redactor removes credentials before storage; nil when disabled by policy.
 	redactor *redact.Redactor
+	stmtMu   sync.Mutex
+	stmts    map[string]*sql.Stmt
 }
 
 // Retaining WAL sidecars lets later mode=ro readers open the database without
@@ -150,7 +153,16 @@ func connect(ctx context.Context, path string, writable bool) (*sql.DB, error) {
 	// pread syscall through the 2 MiB cache (profiled: most of report time).
 	// Memory-mapped reads use the OS page cache directly; WAL keeps writes
 	// conventional, so this changes no durability guarantee.
-	q.Add("_pragma", "mmap_size(268435456)")
+	if !writable {
+		// Writers append and grow the file, which makes a mapping remap
+		// repeatedly (profiled during import); only readers map.
+		q.Add("_pragma", "mmap_size(268435456)")
+	} else {
+		// A large import transaction otherwise spills dirty pages to the WAL
+		// and re-reads index pages through a 2 MiB cache (profiled). This is
+		// a ceiling, not an allocation: a hook's tiny write never uses it.
+		q.Add("_pragma", "cache_size(-131072)")
+	}
 	q.Add("_pragma", "foreign_keys(1)")
 	q.Add("_pragma", "synchronous(FULL)")
 	u.RawQuery = q.Encode()
@@ -324,6 +336,12 @@ func Open(ctx context.Context, root string, writable bool) (*Store, error) {
 		return nil, err
 	}
 	if writable {
+		if err := s.prepareWriterStatements(ctx); err != nil {
+			s.Close()
+			return nil, err
+		}
+	}
+	if writable {
 		if err := enableWAL(ctx, db); err != nil {
 			s.Close()
 			return nil, err
@@ -332,7 +350,15 @@ func Open(ctx context.Context, root string, writable bool) (*Store, error) {
 	return s, nil
 }
 
-func (s *Store) Close() error { return s.db.Close() }
+func (s *Store) Close() error {
+	s.stmtMu.Lock()
+	for _, prepared := range s.stmts {
+		prepared.Close()
+	}
+	s.stmts = nil
+	s.stmtMu.Unlock()
+	return s.db.Close()
+}
 
 func (s *Store) Project(ctx context.Context) (model.Project, error) {
 	p := model.Project{Root: s.root, Database: s.path}

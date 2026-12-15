@@ -57,19 +57,9 @@ func (s *Store) record(ctx context.Context, in model.Input, source *SourceLifecy
 	if err := s.requireWritable(); err != nil {
 		return model.Receipt{}, err
 	}
-	if err := validateInput(in, source != nil); err != nil {
+	in, findings, err := s.prepare(in, source != nil)
+	if err != nil {
 		return model.Receipt{}, err
-	}
-	if in.ReceivedAt != "" && !validTimestamp(in.ReceivedAt) {
-		return model.Receipt{}, fmt.Errorf("invalid spool receipt time: %w", model.ErrInvalid)
-	}
-	// Redact before anything is stored or indexed. Deterministic output keeps
-	// duplicate delivery comparable; invalid JSON is rejected below as before.
-	var findings []redact.Finding
-	if s.redactor != nil {
-		if payload, found, err := s.redactor.JSON(in.Payload); err == nil {
-			in.Payload, findings = payload, found
-		}
 	}
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
@@ -82,7 +72,7 @@ func (s *Store) record(ctx context.Context, in model.Input, source *SourceLifecy
 			return model.Receipt{}, err
 		}
 	}
-	receipt, err := recordEvent(ctx, tx, in, findings)
+	receipt, err := s.recordEvent(ctx, tx, in, findings)
 	if err != nil {
 		return model.Receipt{}, err
 	}
@@ -101,7 +91,7 @@ func (s *Store) record(ctx context.Context, in model.Input, source *SourceLifecy
 	return receipt, nil
 }
 
-func recordEvent(ctx context.Context, tx *sql.Tx, in model.Input, findings []redact.Finding) (model.Receipt, error) {
+func (s *Store) recordEvent(ctx context.Context, tx *sql.Tx, in model.Input, findings []redact.Finding) (model.Receipt, error) {
 	var harness, sourceID string
 	err := tx.QueryRowContext(ctx, "SELECT harness, source_session_id FROM sessions WHERE id = ?", in.SessionID).Scan(&harness, &sourceID)
 	if errors.Is(err, sql.ErrNoRows) {
@@ -154,7 +144,7 @@ func recordEvent(ctx context.Context, tx *sql.Tx, in model.Input, findings []red
 		return model.Receipt{}, fmt.Errorf("read captured event sequence: %w", err)
 	}
 	// Same transaction: an event is never visible without its observation.
-	if err := materializeObservation(ctx, tx, receipt.Sequence, in); err != nil {
+	if err := s.materializeObservation(ctx, tx, receipt.Sequence, in); err != nil {
 		return model.Receipt{}, err
 	}
 	if in.SpoolName != "" {
@@ -277,4 +267,136 @@ func (s *Store) SpoolCommitted(ctx context.Context, name string) (bool, error) {
 		return false, fmt.Errorf("look up spool receipt: %w", err)
 	}
 	return true, nil
+}
+
+// prepare validates and redacts one input. Redaction happens before anything
+// is stored or indexed; deterministic output keeps duplicates comparable.
+func (s *Store) prepare(in model.Input, standalone bool) (model.Input, []redact.Finding, error) {
+	if err := validateInput(in, standalone); err != nil {
+		return in, nil, err
+	}
+	if in.ReceivedAt != "" && !validTimestamp(in.ReceivedAt) {
+		return in, nil, fmt.Errorf("invalid receipt time: %w", model.ErrInvalid)
+	}
+	var findings []redact.Finding
+	if s.redactor != nil {
+		if payload, found, err := s.redactor.JSON(in.Payload); err == nil {
+			in.Payload, findings = payload, found
+		}
+	}
+	return in, findings, nil
+}
+
+// ImportResult describes one imported conversation.
+type ImportResult struct {
+	SessionID  string `json:"session_id,omitempty"`
+	Status     string `json:"status"` // imported, unchanged, live_captured
+	Recorded   int    `json:"recorded"`
+	Duplicates int    `json:"duplicates"`
+}
+
+// ImportSession records a reconstructed conversation in one transaction.
+// A conversation already captured live is left alone (its hook events carry
+// no source IDs, so mixing would double count); one imported before is
+// extended, with every event deduplicated by its source ID.
+func (s *Store) ImportSession(ctx context.Context, harness, adapterVersion, sourceSession, cwd, first, last string, inputs []model.Input, end bool) (ImportResult, error) {
+	if err := s.requireWritable(); err != nil {
+		return ImportResult{}, err
+	}
+	if sourceSession == "" || first == "" {
+		return ImportResult{}, fmt.Errorf("import requires a source session and events: %w", model.ErrInvalid)
+	}
+	// Re-imports skip known events before the costly redaction pass.
+	known := map[string]bool{}
+	var existing string
+	if err := s.db.QueryRowContext(ctx, "SELECT id FROM sessions WHERE harness = ? AND source_session_id = ? AND adapter_version = ? LIMIT 1", harness, sourceSession, adapterVersion).Scan(&existing); err == nil {
+		rows, err := s.db.QueryContext(ctx, "SELECT agent_id, type, source_event_id FROM events WHERE session_id = ? AND source_event_id != ''", existing)
+		if err != nil {
+			return ImportResult{}, err
+		}
+		for rows.Next() {
+			var agent, typ, id string
+			if err := rows.Scan(&agent, &typ, &id); err != nil {
+				rows.Close()
+				return ImportResult{}, err
+			}
+			known[agent+"\x00"+typ+"\x00"+id] = true
+		}
+		if err := errors.Join(rows.Err(), rows.Close()); err != nil {
+			return ImportResult{}, err
+		}
+	} else if !errors.Is(err, sql.ErrNoRows) {
+		return ImportResult{}, err
+	}
+	var prepared []model.Input
+	var findings [][]redact.Finding
+	skipped := 0
+	for i, in := range inputs {
+		if known[in.AgentID+"\x00"+in.Type+"\x00"+in.SourceEventID] {
+			skipped++
+			continue
+		}
+		in.SessionID = "pending" // replaced below; validation needs a value
+		p, f, err := s.prepare(in, false)
+		if err != nil {
+			return ImportResult{}, fmt.Errorf("event %d: %w", i, err)
+		}
+		prepared, findings = append(prepared, p), append(findings, f)
+	}
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return ImportResult{}, err
+	}
+	defer tx.Rollback()
+	result := ImportResult{Status: "imported", Duplicates: skipped}
+	rows, err := tx.QueryContext(ctx, "SELECT id, adapter_version FROM sessions WHERE harness = ? AND source_session_id = ?", harness, sourceSession)
+	if err != nil {
+		return ImportResult{}, err
+	}
+	for rows.Next() {
+		var id, version string
+		if err := rows.Scan(&id, &version); err != nil {
+			rows.Close()
+			return ImportResult{}, err
+		}
+		if version != adapterVersion {
+			result.Status = "live_captured"
+		} else if result.SessionID == "" {
+			result.SessionID = id
+		}
+	}
+	if err := errors.Join(rows.Err(), rows.Close()); err != nil {
+		return ImportResult{}, err
+	}
+	if result.Status == "live_captured" {
+		return ImportResult{Status: "live_captured"}, nil
+	}
+	if result.SessionID == "" {
+		result.SessionID = model.NewID()
+		if err := insertSession(ctx, tx, model.Session{ID: result.SessionID, Harness: harness, SourceSessionID: sourceSession,
+			AdapterVersion: adapterVersion, WorkingDirectory: cwd, StartedAt: first}); err != nil {
+			return ImportResult{}, err
+		}
+	}
+	for i, in := range prepared {
+		in.SessionID = result.SessionID
+		receipt, err := s.recordEvent(ctx, tx, in, findings[i])
+		if err != nil {
+			return ImportResult{}, fmt.Errorf("import event %d: %w", i, err)
+		}
+		if receipt.Duplicate {
+			result.Duplicates++
+		} else {
+			result.Recorded++
+		}
+	}
+	if end && last != "" {
+		if err := endSessionAt(ctx, tx, result.SessionID, nil, last); err != nil {
+			return ImportResult{}, err
+		}
+	}
+	if result.Recorded == 0 {
+		result.Status = "unchanged"
+	}
+	return result, tx.Commit()
 }

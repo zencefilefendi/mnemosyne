@@ -62,18 +62,53 @@ const observationInsert = `INSERT INTO action_observations (` + actionKeyedColum
 // materializeObservation derives the observation of one committed event, if
 // it is one. The live projection is scoped to the event and the turn markers
 // before it in its partition, which is all the turn window can see.
-func materializeObservation(ctx context.Context, tx *sql.Tx, sequence int64, in model.Input) error {
-	// The event by primary key plus earlier turn markers by partial index:
-	// a range over the partition would make ingest quadratic in session size.
-	scope := ` AND sequence IN (SELECT ? UNION ALL SELECT sequence FROM events WHERE type = 'turn.started'
- AND session_id = ? AND harness = ? AND source_session_id = ? AND agent_id = ? AND sequence < ?)`
-	query := actionLiveKeyed(scope) + " SELECT " + actionKeyedColumns + " FROM keyed WHERE sequence = ?"
+// The event by primary key plus earlier turn markers by partial index:
+// a range over the partition would make ingest quadratic in session size.
+var observeSQL = actionLiveKeyed(` AND sequence IN (SELECT ? UNION ALL SELECT sequence FROM events WHERE type = 'turn.started'
+ AND session_id = ? AND harness = ? AND source_session_id = ? AND agent_id = ? AND sequence < ?)`) +
+	" SELECT " + actionKeyedColumns + " FROM keyed WHERE sequence = ?"
+
+// prepareWriterStatements prepares hot ingest statements once, at open:
+// re-parsing the large observation CTE for every event was a third of
+// import time (profiled). It must run before any transaction, because the
+// store has one connection and a transaction holds it.
+func (s *Store) prepareWriterStatements(ctx context.Context) error {
+	s.stmtMu.Lock()
+	defer s.stmtMu.Unlock()
+	s.stmts = map[string]*sql.Stmt{}
+	for _, query := range []string{observeSQL} {
+		prepared, err := s.db.PrepareContext(ctx, query)
+		if err != nil {
+			return fmt.Errorf("prepare ingest statement: %w", err)
+		}
+		s.stmts[query] = prepared
+	}
+	return nil
+}
+
+// stmt binds a statement prepared at open to tx; unknown queries are
+// prepared on the transaction itself, which never needs a second connection.
+func (s *Store) stmt(ctx context.Context, tx *sql.Tx, query string) (*sql.Stmt, error) {
+	s.stmtMu.Lock()
+	prepared := s.stmts[query]
+	s.stmtMu.Unlock()
+	if prepared == nil {
+		return tx.PrepareContext(ctx, query)
+	}
+	return tx.StmtContext(ctx, prepared), nil
+}
+
+func (s *Store) materializeObservation(ctx context.Context, tx *sql.Tx, sequence int64, in model.Input) error {
+	observe, err := s.stmt(ctx, tx, observeSQL)
+	if err != nil {
+		return fmt.Errorf("prepare action observation: %w", err)
+	}
 	values := make([]any, 21)
 	pointers := make([]any, len(values))
 	for i := range values {
 		pointers[i] = &values[i]
 	}
-	err := tx.QueryRowContext(ctx, query, sequence, in.SessionID, in.Harness, in.SourceSessionID, in.AgentID, sequence, sequence).Scan(pointers...)
+	err = observe.QueryRowContext(ctx, sequence, in.SessionID, in.Harness, in.SourceSessionID, in.AgentID, sequence, sequence).Scan(pointers...)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil
 	}
