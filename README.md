@@ -38,6 +38,12 @@ tar -xzf mnemosyne_*_$(uname -s | tr A-Z a-z)_*.tar.gz mnemo mnemo-hook && mv mn
 Release builds are reproducible: building the tagged commit with the release
 settings yields byte-identical binaries.
 
+**With Homebrew** (macOS and Linux):
+
+```sh
+brew install zencefilefendi/tap/mnemosyne
+```
+
 **From source** (Go 1.25.8+; Node 22.18+ only for the adapter tests):
 
 ```sh

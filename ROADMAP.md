@@ -139,8 +139,8 @@ bunun 5,3 ms'si modernc libc'nin netdb init'i). Kabukla spool 33 ms tuttu (her h
 - [x] Yeniden üretilebilir: iki ayrı derlemede 8/8 ikili bit bit aynı (doğrulandı); Linux ikilisi Alpine'de uçtan uca çalıştırıldı
 - [x] Etiketle tetiklenen sürüm iş akışı (testler sürümden önce koşar); CI'da yapılandırma kontrolü
 - [x] Kapsama kapısı (mandal): toplam %85,3 → taban %85
-- [ ] İlk etiket `v0.1.0` (yayın onayı)
-- [ ] Homebrew tap (`zencefilefendi/homebrew-tap`, onay + repo gerekir)
+- [x] İlk etiket `v0.1.0`: sürüm iş akışı başarılı, checksum ve ikili yerelde doğrulandı
+- [x] Homebrew tap: `brew install zencefilefendi/tap/mnemosyne`, formül `scripts/update-tap.sh` ile imzalı checksum dosyasından üretiliyor
 
 Uygulama sırası: 0 → 3 → 1 → 2 → 4 → 5 → 6 → 7 (0, 3, 2 tamam; 1 büyük ölçüde)
 
