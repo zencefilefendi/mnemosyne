@@ -141,3 +141,28 @@ func TestDiffCommand(t *testing.T) {
 		t.Fatal("unknown session must be not found")
 	}
 }
+
+func TestErrorsAndAnomaliesCommands(t *testing.T) {
+	root := analysisProject(t)
+	var errs struct {
+		Clusters []struct {
+			Template string `json:"template"`
+			Count    int    `json:"count"`
+		} `json:"clusters"`
+	}
+	if err := json.Unmarshal([]byte(mustInvoke(t, root, "", "--json", "errors")), &errs); err != nil {
+		t.Fatal(err)
+	}
+	if len(errs.Clusters) != 1 || errs.Clusters[0].Template != "exit code <n>" || errs.Clusters[0].Count != 2 {
+		t.Fatalf("errors: %+v", errs)
+	}
+	out := mustInvoke(t, root, "", "anomalies")
+	for _, want := range []string{"statistics skipped", "new hosts never contacted before: 10.0.0.9, evil.example.org"} {
+		if !strings.Contains(out, want) {
+			t.Fatalf("anomalies output lacks %q:\n%s", want, out)
+		}
+	}
+	if code, _, _ := invoke(t, root, "", "anomalies", "--threshold", "0"); code != 2 {
+		t.Fatal("non-positive threshold must be a usage error")
+	}
+}

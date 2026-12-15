@@ -19,6 +19,10 @@ type Action struct {
 	Input     json.RawMessage `json:"-"`
 	Failed    bool            `json:"failed"`
 	Succeeded bool            `json:"succeeded"`
+	// ReceivedAt is when the action was first observed (RFC 3339).
+	ReceivedAt string `json:"received_at,omitempty"`
+	// ErrorText is the bounded output of a failed action, when captured.
+	ErrorText string `json:"-"`
 }
 
 // Step is an action described for analysis.
@@ -231,130 +235,6 @@ func Loops(actions []Action, minFailures, gap int) []Struggle {
 	}
 	sort.SliceStable(out, func(i, j int) bool { return out[i].Failures > out[j].Failures })
 	return out
-}
-
-// Pattern is a sequence of action signatures recurring across sessions.
-type Pattern struct {
-	Signatures []string   `json:"signatures"`
-	Sessions   int        `json:"sessions"`
-	Count      int        `json:"occurrences"`
-	Examples   [][]string `json:"example_action_ids"`
-	Previews   []string   `json:"example_previews"`
-	score      int
-	sessionSet map[string]bool
-}
-
-// Primitives are inspection commands every session interleaves with real
-// work; mined as workflow steps they drown it (seen on real history).
-var Primitives = []string{"Bash:cat", "Bash:sed", "Bash:grep", "Bash:rg", "Bash:head", "Bash:tail", "Bash:ls", "Bash:find", "Bash:echo", "Bash:wc", "Bash:pwd", "Bash:which", "Bash:file", "Bash:stat", "Bash:tree", "Bash:sort", "Bash:uniq", "Bash:awk", "Bash:diff", "Bash:jq"}
-
-// PatternOptions selects the granularity and the tools to ignore.
-type PatternOptions struct {
-	// ByFamily mines coarse families (Bash:go test) instead of signatures;
-	// real shell commands rarely repeat verbatim, workflows do.
-	ByFamily bool
-	// Exclude drops tools that are harness plumbing, not work (ToolSearch).
-	Exclude map[string]bool
-}
-
-// Patterns mines contiguous sequences of length minLen..maxLen that occur in
-// at least minSessions sessions. Immediate repeats are collapsed first
-// (retries are loops, not workflow), and a pattern is dropped when a longer
-// one covers it in as many sessions.
-func Patterns(actions []Action, minLen, maxLen, minSessions int, opts ...PatternOptions) []Pattern {
-	var o PatternOptions
-	if len(opts) > 0 {
-		o = opts[0]
-	}
-	label := func(s Step) string {
-		if o.ByFamily {
-			return s.Family
-		}
-		return s.Signature
-	}
-	grams := map[string]*Pattern{}
-	for _, stream := range streams(actions) {
-		var collapsed []Step
-		for _, s := range stream {
-			if o.Exclude[s.Tool] || o.Exclude[s.Family] {
-				continue
-			}
-			if len(collapsed) > 0 && label(collapsed[len(collapsed)-1]) == label(s) {
-				continue
-			}
-			collapsed = append(collapsed, s)
-		}
-		for n := minLen; n <= maxLen; n++ {
-			for i := 0; i+n <= len(collapsed); i++ {
-				window := collapsed[i : i+n]
-				sigs := make([]string, n)
-				ids := make([]string, n)
-				for k, s := range window {
-					sigs[k], ids[k] = label(s), s.ID
-				}
-				if periodic(sigs) {
-					continue // ABAB is AB repeated; AB is counted on its own.
-				}
-				key := strings.Join(sigs, "\x00")
-				p := grams[key]
-				if p == nil {
-					p = &Pattern{Signatures: sigs, sessionSet: map[string]bool{}}
-					grams[key] = p
-				}
-				p.Count++
-				if !p.sessionSet[window[0].SessionID] {
-					p.sessionSet[window[0].SessionID] = true
-					if len(p.Examples) < 3 {
-						p.Examples = append(p.Examples, ids)
-						p.Previews = append(p.Previews, window[0].Preview)
-					}
-				}
-			}
-		}
-	}
-	var out []*Pattern
-	for _, p := range grams {
-		p.Sessions = len(p.sessionSet)
-		if p.Sessions >= minSessions {
-			// Distinct steps, not length: a varied workflow outranks one
-			// step alternating with another.
-			distinct := map[string]bool{}
-			for _, s := range p.Signatures {
-				distinct[s] = true
-			}
-			p.score = p.Sessions * len(distinct)
-			out = append(out, p)
-		}
-	}
-	// Maximality: a pattern inside a longer one with equal support adds nothing.
-	contains := func(long, short []string) bool {
-		for i := 0; i+len(short) <= len(long); i++ {
-			if strings.Join(long[i:i+len(short)], "\x00") == strings.Join(short, "\x00") {
-				return true
-			}
-		}
-		return false
-	}
-	kept := []Pattern{}
-	for _, p := range out {
-		covered := false
-		for _, q := range out {
-			if len(q.Signatures) > len(p.Signatures) && q.Sessions >= p.Sessions && contains(q.Signatures, p.Signatures) {
-				covered = true
-				break
-			}
-		}
-		if !covered {
-			kept = append(kept, *p)
-		}
-	}
-	sort.Slice(kept, func(i, j int) bool {
-		if kept[i].score != kept[j].score {
-			return kept[i].score > kept[j].score
-		}
-		return strings.Join(kept[i].Signatures, "\x00") < strings.Join(kept[j].Signatures, "\x00")
-	})
-	return kept
 }
 
 // periodic reports whether seq is a shorter sequence repeated: some period

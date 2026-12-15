@@ -6,6 +6,8 @@ import (
 	"errors"
 	"fmt"
 
+	"strings"
+
 	"github.com/zencefilefendi/mnemosyne/internal/analysis"
 	"github.com/zencefilefendi/mnemosyne/internal/model"
 )
@@ -50,6 +52,11 @@ func (s *Store) AnalysisActions(ctx context.Context, sessionIDs []string, throug
 	query := actionProjection(filter) + actionSelectSQL + " ORDER BY a.sequence"
 	var out []analysis.Action
 	for _, session := range sessionIDs {
+		type failure struct {
+			index  int
+			events []*actionObservation
+		}
+		var failures []failure
 		rows, err := tx.QueryContext(ctx, query, session, through)
 		if err != nil {
 			return nil, 0, fmt.Errorf("project analysis actions: %w", err)
@@ -63,10 +70,29 @@ func (s *Store) AnalysisActions(ctx context.Context, sessionIDs []string, throug
 			failed := (a.ToolError != nil && *a.ToolError) || (a.ExitCode != nil && *a.ExitCode != 0)
 			succeeded := !failed && a.Result != nil && ((a.ToolError != nil && !*a.ToolError) || (a.ExitCode != nil && *a.ExitCode == 0))
 			out = append(out, analysis.Action{ID: a.ID, Sequence: a.Sequence, SessionID: a.SessionID, AgentID: a.AgentID,
-				Tool: a.ToolName, Input: a.input, Failed: failed, Succeeded: succeeded})
+				Tool: a.ToolName, Input: a.input, Failed: failed, Succeeded: succeeded, ReceivedAt: a.FirstObserved.ReceivedAt})
+			if failed {
+				failures = append(failures, failure{index: len(out) - 1, events: []*actionObservation{a.ending, a.result}})
+			}
 		}
 		if err := errors.Join(rows.Err(), rows.Close()); err != nil {
 			return nil, 0, err
+		}
+		// Error text for failures only, bounded, read after the cursor closes.
+		for _, f := range failures {
+			for _, ev := range f.events {
+				if ev == nil {
+					continue
+				}
+				output, err := actionOutput(ctx, tx, ev.ID, 2048, false)
+				if err != nil {
+					return nil, 0, err
+				}
+				if output != nil && strings.TrimSpace(output.Text) != "" {
+					out[f.index].ErrorText = output.Text
+					break
+				}
+			}
 		}
 	}
 	return out, through, nil

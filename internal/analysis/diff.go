@@ -31,8 +31,9 @@ type DiffResult struct {
 	Broke         int        `json:"broke"`
 }
 
-// maxAlignCells bounds the alignment table (int32 cells): about 16 MiB.
-const maxAlignCells = 4_000_000
+// maxAlignWork bounds alignment time (cells visited, O(n·m)); memory is
+// O(n+m) with Hirschberg, so only time limits the size of what aligns.
+const maxAlignWork = 400_000_000
 
 func collapse(steps []Step, label func(Step) string) []Step {
 	var out []Step
@@ -96,41 +97,113 @@ func Diff(a, b []Action, bySignature bool) DiffResult {
 	sort.Strings(r.OnlyFamiliesA)
 	sort.Strings(r.OnlyFamiliesB)
 	n, m := len(sa), len(sb)
-	if (n+1)*(m+1) > maxAlignCells {
+	if n*m > maxAlignWork {
 		return r
 	}
 	r.Aligned = true
-	// lcs[i][j] = LCS length of sa[i:], sb[j:].
-	width := m + 1
-	lcs := make([]int32, (n+1)*width)
-	for i := n - 1; i >= 0; i-- {
-		for j := m - 1; j >= 0; j-- {
-			if label(sa[i]) == label(sb[j]) {
-				lcs[i*width+j] = lcs[(i+1)*width+j+1] + 1
-			} else {
-				lcs[i*width+j] = max(lcs[(i+1)*width+j], lcs[i*width+j+1])
+	ids := map[string]int{}
+	intern := func(steps []Step) []int {
+		out := make([]int, len(steps))
+		for i, s := range steps {
+			l := label(s)
+			id, ok := ids[l]
+			if !ok {
+				id = len(ids)
+				ids[l] = id
 			}
+			out[i] = id
 		}
+		return out
 	}
-	for i, j := 0, 0; i < n || j < m; {
-		switch {
-		case i < n && j < m && label(sa[i]) == label(sb[j]):
-			step := DiffStep{Op: "same", Label: label(sa[i]), A: &sa[i], B: &sb[j]}
-			switch {
-			case sa[i].Failed && sb[j].Succeeded:
-				step.Change, r.Fixed = "fixed", r.Fixed+1
-			case sa[i].Succeeded && sb[j].Failed:
-				step.Change, r.Broke = "broke", r.Broke+1
-			}
-			r.Steps = append(r.Steps, step)
-			i, j = i+1, j+1
-		case j < m && (i == n || lcs[i*width+j+1] >= lcs[(i+1)*width+j]):
-			r.Steps = append(r.Steps, DiffStep{Op: "only_b", Label: label(sb[j]), B: &sb[j]})
-			j++
-		default:
+	pairs := lcsPairs(intern(sa), intern(sb))
+	i, j := 0, 0
+	emitGap := func(untilA, untilB int) {
+		for ; i < untilA; i++ {
 			r.Steps = append(r.Steps, DiffStep{Op: "only_a", Label: label(sa[i]), A: &sa[i]})
-			i++
+		}
+		for ; j < untilB; j++ {
+			r.Steps = append(r.Steps, DiffStep{Op: "only_b", Label: label(sb[j]), B: &sb[j]})
 		}
 	}
+	for _, p := range pairs {
+		emitGap(p[0], p[1])
+		step := DiffStep{Op: "same", Label: label(sa[i]), A: &sa[i], B: &sb[j]}
+		switch {
+		case sa[i].Failed && sb[j].Succeeded:
+			step.Change, r.Fixed = "fixed", r.Fixed+1
+		case sa[i].Succeeded && sb[j].Failed:
+			step.Change, r.Broke = "broke", r.Broke+1
+		}
+		r.Steps = append(r.Steps, step)
+		i, j = i+1, j+1
+	}
+	emitGap(n, m)
 	return r
+}
+
+// lcsPairs returns the matched index pairs of a longest common subsequence
+// in increasing order, by Hirschberg's divide and conquer: O(n·m) time and
+// O(n+m) memory, where the classic table needs O(n·m) memory.
+func lcsPairs(a, b []int) [][2]int {
+	var out [][2]int
+	hirschberg(a, b, 0, 0, &out)
+	return out
+}
+
+func hirschberg(a, b []int, aOff, bOff int, out *[][2]int) {
+	switch {
+	case len(a) == 0 || len(b) == 0:
+		return
+	case len(a) == 1:
+		for j, x := range b {
+			if x == a[0] {
+				*out = append(*out, [2]int{aOff, bOff + j})
+				return
+			}
+		}
+		return
+	}
+	mid := len(a) / 2
+	forward := lcsLengths(a[:mid], b, false)
+	backward := lcsLengths(a[mid:], b, true)
+	split, best := 0, -1
+	for k := 0; k <= len(b); k++ {
+		if v := forward[k] + backward[k]; v > best {
+			split, best = k, v
+		}
+	}
+	hirschberg(a[:mid], b[:split], aOff, bOff, out)
+	hirschberg(a[mid:], b[split:], aOff+mid, bOff+split, out)
+}
+
+// lcsLengths returns, for every k, LCS(a, b[:k]) or, reversed,
+// LCS(a, b[k:]), keeping two rows only.
+func lcsLengths(a, b []int, reversed bool) []int {
+	m := len(b)
+	prev, cur := make([]int, m+1), make([]int, m+1)
+	if !reversed {
+		for _, x := range a {
+			for k := 1; k <= m; k++ {
+				if x == b[k-1] {
+					cur[k] = prev[k-1] + 1
+				} else {
+					cur[k] = max(prev[k], cur[k-1])
+				}
+			}
+			prev, cur = cur, prev
+		}
+		return prev
+	}
+	for i := len(a) - 1; i >= 0; i-- {
+		cur[m] = 0
+		for k := m - 1; k >= 0; k-- {
+			if a[i] == b[k] {
+				cur[k] = prev[k+1] + 1
+			} else {
+				cur[k] = max(prev[k], cur[k+1])
+			}
+		}
+		prev, cur = cur, prev
+	}
+	return prev
 }

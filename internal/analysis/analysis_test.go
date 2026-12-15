@@ -3,6 +3,7 @@ package analysis
 import (
 	"encoding/json"
 	"fmt"
+	"math/rand"
 	"reflect"
 	"strings"
 	"testing"
@@ -200,5 +201,65 @@ func TestEmptyResultsAreEmptyListsNotNull(t *testing.T) {
 		if b, _ := json.Marshal(v); string(b) != "[]" {
 			t.Errorf("%s: %s", name, b)
 		}
+	}
+}
+
+func dpLCS(a, b []int) int {
+	t := make([][]int, len(a)+1)
+	for i := range t {
+		t[i] = make([]int, len(b)+1)
+	}
+	for i := len(a) - 1; i >= 0; i-- {
+		for j := len(b) - 1; j >= 0; j-- {
+			if a[i] == b[j] {
+				t[i][j] = t[i+1][j+1] + 1
+			} else {
+				t[i][j] = max(t[i+1][j], t[i][j+1])
+			}
+		}
+	}
+	return t[0][0]
+}
+
+func TestHirschbergIsAnOptimalValidAlignment(t *testing.T) {
+	rng := rand.New(rand.NewSource(9))
+	for trial := 0; trial < 3000; trial++ {
+		a, b := make([]int, rng.Intn(25)), make([]int, rng.Intn(25))
+		alphabet := 1 + rng.Intn(5)
+		for i := range a {
+			a[i] = rng.Intn(alphabet)
+		}
+		for i := range b {
+			b[i] = rng.Intn(alphabet)
+		}
+		pairs := lcsPairs(a, b)
+		if len(pairs) != dpLCS(a, b) {
+			t.Fatalf("a=%v b=%v: %d pairs, LCS %d", a, b, len(pairs), dpLCS(a, b))
+		}
+		for k, p := range pairs {
+			if a[p[0]] != b[p[1]] || (k > 0 && (p[0] <= pairs[k-1][0] || p[1] <= pairs[k-1][1])) {
+				t.Fatalf("a=%v b=%v: invalid alignment %v", a, b, pairs)
+			}
+		}
+	}
+	// Long executions align in linear memory (the old table bound was 4M cells).
+	long := make([]Action, 3000)
+	for i := range long {
+		long[i] = bash("L", int64(i), fmt.Sprintf("step%d --x", i%7), false)
+	}
+	if r := Diff(long, long[:2900], false); !r.Aligned || len(r.Steps) != 3000 {
+		t.Fatalf("long diff: aligned=%v steps=%d", r.Aligned, len(r.Steps))
+	}
+}
+
+func TestTargetsIgnoreDottedIdentifiers(t *testing.T) {
+	for _, command := range []string{"git config core.abbrev 12", "go doc net.Conn", "echo ssh.NewChannel"} {
+		if got := Targets([]Action{bash("s", 1, command, false)}); len(got) != 0 {
+			t.Fatalf("%q: %+v", command, got)
+		}
+	}
+	got := Targets([]Action{bash("s", 1, "ping db.internal; dig golang.org; nc api.example.de 443", false)})
+	if len(got) != 3 {
+		t.Fatalf("real hosts lost: %+v", got)
 	}
 }

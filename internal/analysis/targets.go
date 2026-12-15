@@ -69,6 +69,16 @@ var (
 	urlAnywhere = regexp.MustCompile(`\b[a-zA-Z][a-zA-Z0-9+.-]{1,15}://[^\s"'<>\x60]+`)
 	domainRe    = regexp.MustCompile(`^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z][a-z0-9-]{0,62}$`)
 	// Extensions that make "name.ext" a file, not a host, even as an argument.
+	// Outside a URL, "a.b" is far more often a config key (core.abbrev), a
+	// Go selector (net.Conn) or a field than a host: there the last label
+	// must be a real top-level domain: any two-letter country code, a
+	// common generic one, or a special-use name (RFC 6761, .internal).
+	knownTLD = set("com", "net", "org", "edu", "gov", "mil", "int", "info", "biz", "name", "pro", "mobi", "aero", "coop", "museum",
+		"io", "dev", "app", "ai", "cloud", "tech", "xyz", "site", "online", "store", "shop", "page", "codes", "systems", "network", "digital",
+		"services", "solutions", "software", "security", "email", "link", "live", "blog", "news", "media", "space", "website", "host",
+		"run", "sh", "build", "tools", "team", "zone", "one", "world", "global", "group", "company", "agency", "ninja", "rocks", "wiki",
+		"google", "amazon", "microsoft", "apple", "goog", "aws", "azure",
+		"arpa", "onion", "local", "localdomain", "internal", "lan", "home", "corp", "test", "example", "localhost")
 	fileTLD = set("go", "py", "js", "ts", "md", "txt", "json", "yaml", "yml", "toml", "sh", "rs", "c", "h", "cpp", "java", "rb", "lock", "sum", "mod", "log", "csv", "html", "css", "xml", "sql", "pem", "key", "crt", "zip", "gz", "tar", "png", "jpg", "pdf", "conf", "cfg", "ini", "env", "out", "bin")
 )
 
@@ -88,7 +98,7 @@ func normalizeHost(s string, fromURL bool) (string, string, bool) {
 		return "", "", false
 	}
 	tld := s[strings.LastIndexByte(s, '.')+1:]
-	if !fromURL && fileTLD[tld] {
+	if !fromURL && (fileTLD[tld] || !(len(tld) == 2 || knownTLD[tld])) {
 		return "", "", false
 	}
 	return s, "domain", true

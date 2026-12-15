@@ -77,16 +77,17 @@ func (a *App) patterns(ctx context.Context, args []string) error {
 	maxLen := f.Int("max-length", 5, "longest sequence")
 	limit := f.Int("limit", 15, "maximum patterns shown")
 	by := f.String("by", "family", "family (Bash:go test) or signature (arguments shaped)")
-	exclude := executionFlags{"ToolSearch", "TodoWrite", "TodoRead"}
-	f.Var(&exclude, "exclude", "tool or family to ignore (repeatable; defaults: ToolSearch, TodoWrite, TodoRead)")
+	gap := f.Int("gap", 3, "other steps allowed between consecutive pattern steps (0: contiguous)")
+	exclude := executionFlags{"ToolSearch", "TodoWrite", "TodoRead", "mcp__ccd_turn__update_plan"}
+	f.Var(&exclude, "exclude", "tool or family to ignore (repeatable; defaults: planning plumbing such as ToolSearch, TodoWrite, TodoRead)")
 	primitives := f.Bool("include-primitives", false, "keep inspection commands (cat, sed, grep, ls, ...) as steps")
 	if err := parse(f, args); err != nil {
 		return err
 	}
-	if f.NArg() != 0 || *minSessions < 1 || *minLen < 1 || *maxLen < *minLen || *maxLen > 12 || *limit < 1 || (*by != "family" && *by != "signature") {
+	if f.NArg() != 0 || *minSessions < 1 || *minLen < 1 || *maxLen < *minLen || *maxLen > 12 || *limit < 1 || (*by != "family" && *by != "signature") || *gap < 0 || *gap > 20 {
 		return usage("patterns takes no positional arguments; 1 <= --min-length <= --max-length <= 12; --by family|signature")
 	}
-	opts := analysis.PatternOptions{ByFamily: *by == "family", Exclude: map[string]bool{}}
+	opts := analysis.PatternOptions{ByFamily: *by == "family", Exclude: map[string]bool{}, MaxGap: *gap}
 	for _, tool := range exclude {
 		opts.Exclude[tool] = true
 	}
@@ -102,7 +103,7 @@ func (a *App) patterns(ctx context.Context, args []string) error {
 	all := analysis.Patterns(actions, *minLen, *maxLen, *minSessions, opts)
 	shown := all[:min(len(all), *limit)]
 	var b strings.Builder
-	fmt.Fprintf(&b, "%d recurring %s sequences in %d actions (through=%d), each in %d+ sessions. Candidates for a deterministic tool:\n", len(all), *by, len(actions), bound, *minSessions)
+	fmt.Fprintf(&b, "%d closed recurring %s sequences (gap ≤ %d) in %d actions (through=%d), each in %d+ sessions. Candidates for a deterministic tool:\n", len(all), *by, *gap, len(actions), bound, *minSessions)
 	for i, p := range shown {
 		fmt.Fprintf(&b, "\n%d. %d sessions, %d occurrences\n", i+1, p.Sessions, p.Count)
 		for _, sig := range p.Signatures {
@@ -251,4 +252,78 @@ func (a *App) diff(ctx context.Context, args []string) error {
 		}
 	}
 	return a.print(map[string]any{"through_sequence": bound, "diff": r}, b.String())
+}
+
+func (a *App) errorsCmd(ctx context.Context, args []string) error {
+	f := a.flags("errors")
+	var sessions executionFlags
+	f.Var(&sessions, "session", "execution ID (repeatable; default all)")
+	through := f.Int64("through", 0, "positive inclusive sequence bound")
+	limit := f.Int("limit", 20, "maximum clusters shown")
+	if err := parse(f, args); err != nil {
+		return err
+	}
+	if f.NArg() != 0 || *limit < 1 {
+		return usage("errors takes no positional arguments; --limit >= 1")
+	}
+	actions, bound, err := a.analysisInput(ctx, f, sessions, *through)
+	if err != nil {
+		return err
+	}
+	all := analysis.Errors(actions)
+	shown := all[:min(len(all), *limit)]
+	failures := 0
+	for _, c := range all {
+		failures += c.Count
+	}
+	var b strings.Builder
+	fmt.Fprintf(&b, "%d root causes behind %d failures with captured errors (through=%d)\n", len(all), failures, bound)
+	for i, c := range shown {
+		fmt.Fprintf(&b, "\n%d. %d× in %d sessions via %s\n   %s\n   e.g. %s\n   evidence: %s\n", i+1, c.Count, c.Sessions,
+			terminalText(strings.Join(c.Families, ", "), false), terminalText(c.Template, false), terminalText(c.Sample, false), strings.Join(c.Examples, " "))
+	}
+	return a.print(map[string]any{"through_sequence": bound, "failures": failures, "clusters": shown, "total": len(all)}, b.String())
+}
+
+func (a *App) anomalies(ctx context.Context, args []string) error {
+	f := a.flags("anomalies")
+	through := f.Int64("through", 0, "positive inclusive sequence bound")
+	threshold := f.Float64("threshold", 3.5, "robust z-score that flags a feature")
+	if err := parse(f, args); err != nil {
+		return err
+	}
+	if f.NArg() != 0 || *threshold <= 0 {
+		return usage("anomalies takes no positional arguments; --threshold > 0")
+	}
+	actions, bound, err := a.analysisInput(ctx, f, nil, *through)
+	if err != nil {
+		return err
+	}
+	r := analysis.Anomalies(actions, *threshold)
+	var b strings.Builder
+	fmt.Fprintf(&b, "%d executions (through=%d). Robust z = 0.6745·(x−median)/MAD; |z| ≥ %.1f is flagged.\n", len(r.Sessions), bound, *threshold)
+	if !r.Sufficient {
+		fmt.Fprintf(&b, "Fewer than %d executions: statistics skipped, novelty still reported.\n", analysis.MinAnomalySessions)
+	}
+	shown := 0
+	for _, s := range r.Sessions {
+		if len(s.Flags) == 0 && len(s.NovelTargets) == 0 {
+			continue
+		}
+		shown++
+		fmt.Fprintf(&b, "\n%s  started %s  score %.1f\n", s.SessionID, knownText(s.Start), s.Score)
+		for _, fl := range s.Flags {
+			fmt.Fprintf(&b, "  %-18s %10.2f  (median %.2f, z %+.1f)\n", fl.Feature, fl.Value, fl.Median, fl.Z)
+		}
+		if len(s.NovelTargets) > 0 {
+			fmt.Fprintf(&b, "  new hosts never contacted before: %s\n", terminalText(strings.Join(s.NovelTargets, ", "), false))
+		}
+		if len(s.NovelFamilies) > 0 {
+			fmt.Fprintf(&b, "  new kinds of action: %s\n", terminalText(strings.Join(s.NovelFamilies, ", "), false))
+		}
+	}
+	if shown == 0 {
+		b.WriteString("Nothing unusual.\n")
+	}
+	return a.print(map[string]any{"through_sequence": bound, "report": r}, b.String())
 }

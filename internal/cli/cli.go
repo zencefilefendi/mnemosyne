@@ -146,6 +146,10 @@ func (a *App) execute(ctx context.Context, args []string) (int, error) {
 		return 0, a.importHistory(ctx, args)
 	case "loops":
 		return 0, a.loops(ctx, args)
+	case "errors":
+		return 0, a.errorsCmd(ctx, args)
+	case "anomalies":
+		return 0, a.anomalies(ctx, args)
 	case "diff":
 		return 0, a.diff(ctx, args)
 	case "ui":
