@@ -118,7 +118,7 @@ type costObservation struct {
 }
 
 func (o costObservation) text(key string) string {
-	v, ok := o.fields[key]
+	v, ok := o.fields.get(key)
 	if !ok && strings.HasSuffix(key, "_type") {
 		return "missing" // compact storage drops missing type tags
 	}
@@ -129,7 +129,8 @@ func (o costObservation) text(key string) string {
 }
 
 func (o costObservation) present(key string) bool {
-	raw := o.fields[key].raw
+	v, _ := o.fields.get(key)
+	raw := v.raw
 	return raw == "1" || raw == "true"
 }
 
@@ -640,15 +641,22 @@ func costSnapshotTx(ctx context.Context, tx *sql.Tx, q cost.Selection) (cost.Sna
 		}
 	}
 	sort.Strings(sessionIDs)
+	// Size the result once: growing a slice of large records by doubling
+	// was the biggest allocation of a project report (profiled).
+	var count int
+	if err := tx.QueryRowContext(ctx, "SELECT count(*) FROM cost_observations c WHERE c.sequence <= ?"+scope, args...).Scan(&count); err != nil {
+		return cost.Snapshot{}, fmt.Errorf("count cost observations: %w", err)
+	}
+	records := make([]cost.Record, 0, count)
+	keys := map[string]string{} // interned cost field names
+	var fieldBuf flatFields
+	identities := make(map[string]int, count)
+	totals := make(map[string]string, count)
 	rows, err := tx.QueryContext(ctx, costStoredSQL(scope), args...)
 	if err != nil {
 		return cost.Snapshot{}, fmt.Errorf("project cost observations: %w", err)
 	}
 	defer rows.Close()
-	records := make([]cost.Record, 0)
-	keys := map[string]string{} // interned cost field names
-	identities := map[string]int{}
-	totals := map[string]string{}
 	reported := map[string]map[string]json.RawMessage{}
 	starts := map[string]model.Evidence{}
 	for rows.Next() {
@@ -664,10 +672,11 @@ func costSnapshotTx(ctx context.Context, tx *sql.Tx, q cost.Selection) (cost.Sna
 				Issues: []string{"unprojectable_payload"}, Evidence: []model.Evidence{o.Evidence}})
 			continue
 		}
-		if o.fields, err = parseFlatInterned([]byte(projected.String), keys); err != nil {
+		// fields are read only in this iteration: reuse their storage.
+		if o.fields, err = parseFlatInterned(projected.String, keys, fieldBuf); err != nil {
 			return cost.Snapshot{}, fmt.Errorf("decode projected cost metadata: %w", err)
 		}
-		turnKey := costKey(o.session, o.harness, o.source, o.agent, o.generation, o.turn)
+		fieldBuf = o.fields
 		if o.Type == "turn.started" {
 			starts[costKey(o.session, o.harness, o.source, o.agent, o.generation, "")] = o.Evidence
 			continue
@@ -677,6 +686,7 @@ func costSnapshotTx(ctx context.Context, tx *sql.Tx, q cost.Selection) (cost.Sna
 		if r.Scope == "turn" && o.harness == "codex" {
 			// A turn.started generation is authoritative even when completions omit
 			// turn_id; never match a native turn to provider requests by adjacency.
+			turnKey := costKey(o.session, o.harness, o.source, o.agent, o.generation, o.turn)
 			if o.generation > 0 {
 				turnKey = costKey(o.session, o.harness, o.source, o.agent, o.generation, "")
 			}

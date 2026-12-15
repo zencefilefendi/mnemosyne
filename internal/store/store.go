@@ -19,7 +19,7 @@ import (
 	sqlite3 "modernc.org/sqlite/lib"
 )
 
-const schemaVersion = 5
+const schemaVersion = 6
 
 // SchemaVersion is the database schema this build reads and writes.
 const SchemaVersion = schemaVersion
@@ -416,7 +416,7 @@ func (s *Store) validateSchema(ctx context.Context) error {
 		"SELECT name, sequence FROM spool_receipts LIMIT 0",
 		"SELECT leaf_index, sequence, hash FROM merkle_leaves LIMIT 0",
 		"SELECT position, hash FROM merkle_frontier LIMIT 0",
-		"SELECT sequence, session_id, generation, fields FROM cost_observations LIMIT 0",
+		"SELECT sequence, session_id, generation, fields, event_id, received_at, harness, source_session_id, source_timestamp, agent_id, parent_agent_id, turn_id, type FROM cost_observations LIMIT 0",
 		"SELECT payload_sha256, pruned_at FROM events LIMIT 0",
 		"SELECT sequence, detector, fingerprint FROM event_redactions LIMIT 0",
 	} {

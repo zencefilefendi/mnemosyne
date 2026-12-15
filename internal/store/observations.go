@@ -76,7 +76,7 @@ func (s *Store) prepareWriterStatements(ctx context.Context) error {
 	s.stmtMu.Lock()
 	defer s.stmtMu.Unlock()
 	s.stmts = map[string]*sql.Stmt{}
-	for _, query := range []string{observeSQL, costObserveSQL} {
+	for _, query := range []string{observeSQL, costObserveSQL, costInsertSQL} {
 		prepared, err := s.db.PrepareContext(ctx, query)
 		if err != nil {
 			return fmt.Errorf("prepare ingest statement: %w", err)
@@ -273,6 +273,11 @@ var migrations = map[int]func(context.Context, *sql.Tx) error{
 	},
 	// Merkle log, cost observations, deletable search (ledger.go).
 	4: migrateToLedger,
+	// Self-contained cost rows (cost_observations.go).
+	5: func(ctx context.Context, tx *sql.Tx) error {
+		_, err := tx.ExecContext(ctx, schemaV6)
+		return err
+	},
 }
 
 // migrate upgrades an older schema in place after writing a standalone backup next to

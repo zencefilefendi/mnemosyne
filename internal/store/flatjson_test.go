@@ -18,7 +18,7 @@ func reference(b []byte) (flatFields, error) {
 		if json.Unmarshal(raw, &v.str) == nil {
 			v.isString = true
 		}
-		out[k] = v
+		out = append(out, flatMember{k, v})
 	}
 	return out, nil
 }
@@ -29,8 +29,9 @@ func sameMeaning(a, b flatFields) bool {
 	if len(a) != len(b) {
 		return false
 	}
-	for k, va := range a {
-		vb, ok := b[k]
+	for _, m := range a {
+		va := m.flatValue
+		vb, ok := b.get(m.key)
 		if !ok || va.isString != vb.isString || va.str != vb.str || (!va.isString && va.raw != vb.raw) {
 			return false
 		}
@@ -50,7 +51,7 @@ func TestParseFlatMatchesEncodingJSON(t *testing.T) {
 			t.Errorf("%s: got %v %v, want %v %v", in, got, err, want, wantErr)
 		}
 	}
-	if !reflect.DeepEqual(func() flatFields { f, _ := parseFlatFast([]byte(`{"a":"b"}`), nil); return f }(), flatFields{"a": {raw: `"b"`, str: "b", isString: true}}) {
+	if !reflect.DeepEqual(func() flatFields { f, _ := parseFlatFast(`{"a":"b"}`, nil, nil); return f }(), flatFields{{"a", flatValue{raw: `"b"`, str: "b", isString: true}}}) {
 		t.Fatal("fast path not taken for a plain object")
 	}
 }
@@ -73,7 +74,7 @@ func FuzzParseFlat(f *testing.F) {
 func TestValidLiteralMatchesJSONValid(t *testing.T) {
 	for _, v := range []string{"0", "-0", "1", "-12.5", "1e9", "1E+9", "2.5e-3", "true", "false", "null",
 		"01", "-", "1.", ".5", "1e", "+1", "NaN", "tru", "nul", "1x", "--1", "0x10", ""} {
-		if got, want := validLiteral([]byte(v)), json.Valid([]byte(v)) && v != "" && v[0] != '"' && v[0] != '{' && v[0] != '['; got != want {
+		if got, want := validLiteral(v), json.Valid([]byte(v)) && v != "" && v[0] != '"' && v[0] != '{' && v[0] != '['; got != want {
 			t.Errorf("%q: %v, want %v", v, got, want)
 		}
 	}

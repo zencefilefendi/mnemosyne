@@ -274,7 +274,7 @@ func TestIncrementalLedgerAndCostEqualRebuild(t *testing.T) {
 	}
 	leavesQ := "SELECT leaf_index, sequence, hex(hash) FROM merkle_leaves ORDER BY leaf_index"
 	frontierQ := "SELECT position, hex(hash), 0 FROM merkle_frontier ORDER BY position"
-	costQ := "SELECT sequence, generation, fields FROM cost_observations ORDER BY sequence"
+	costQ := "SELECT sequence, generation, fields || event_id || received_at || harness || source_session_id || source_timestamp || agent_id || parent_agent_id || turn_id || type FROM cost_observations ORDER BY sequence"
 	leaves, frontier, costs := dump(leavesQ), dump(frontierQ), dump(costQ)
 	if len(costs) < 3 {
 		t.Fatalf("too few cost rows: %v", costs)

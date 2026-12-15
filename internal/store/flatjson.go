@@ -2,6 +2,7 @@ package store
 
 import (
 	"encoding/json"
+	"strings"
 	"unicode/utf8"
 )
 
@@ -18,32 +19,52 @@ type flatValue struct {
 // reflection: decoding them with encoding/json was three quarters of a
 // project-wide cost report (profiled). Anything else falls back to
 // encoding/json, member by member or for the whole object.
-type flatFields map[string]flatValue
+//
+// Members are a small slice, not a map: a row has a dozen members, so a
+// linear scan beats hashing and saves the map allocation per row. Values
+// are substrings of the decoded text, so a member costs no copy.
+type flatFields []flatMember
 
-func parseFlat(b []byte) (flatFields, error) { return parseFlatInterned(b, nil) }
+type flatMember struct {
+	key string
+	flatValue
+}
 
-// parseFlatInterned shares key strings across objects: the cost rows of a
-// snapshot all have the same ~60 keys.
-func parseFlatInterned(b []byte, keys map[string]string) (flatFields, error) {
-	if out, ok := parseFlatFast(b, keys); ok {
+func (f flatFields) get(key string) (flatValue, bool) {
+	for i := range f {
+		if f[i].key == key {
+			return f[i].flatValue, true
+		}
+	}
+	return flatValue{}, false
+}
+
+func parseFlat(b []byte) (flatFields, error) { return parseFlatInterned(string(b), nil, nil) }
+
+// parseFlatInterned shares key strings across objects (the cost rows of a
+// snapshot all have the same keys) and decodes into buf's storage, so a
+// caller that is done with the previous row decodes the next one without
+// allocating.
+func parseFlatInterned(b string, keys map[string]string, buf flatFields) (flatFields, error) {
+	if out, ok := parseFlatFast(b, keys, buf[:0]); ok {
 		return out, nil
 	}
 	var generic map[string]json.RawMessage
-	if err := json.Unmarshal(b, &generic); err != nil {
+	if err := json.Unmarshal([]byte(b), &generic); err != nil {
 		return nil, err
 	}
-	out := make(flatFields, len(generic))
+	out := make(flatFields, 0, len(generic))
 	for k, raw := range generic {
 		v := flatValue{raw: string(raw)}
 		if json.Unmarshal(raw, &v.str) == nil {
 			v.isString = true
 		}
-		out[k] = v
+		out = append(out, flatMember{k, v})
 	}
 	return out, nil
 }
 
-func skipSpace(b []byte, i int) int {
+func skipSpace(b string, i int) int {
 	for i < len(b) && (b[i] == ' ' || b[i] == '\n' || b[i] == '\t' || b[i] == '\r') {
 		i++
 	}
@@ -52,7 +73,7 @@ func skipSpace(b []byte, i int) int {
 
 // scanString returns the end (exclusive) of the string literal at b[i] and
 // whether it contains escapes.
-func scanString(b []byte, i int) (int, bool, bool) {
+func scanString(b string, i int) (int, bool, bool) {
 	if i >= len(b) || b[i] != '"' {
 		return 0, false, false
 	}
@@ -73,7 +94,7 @@ func scanString(b []byte, i int) (int, bool, bool) {
 
 // validLiteral accepts exactly the JSON number grammar and true/false/null,
 // replacing a general decoder call per value.
-func validLiteral(v []byte) bool {
+func validLiteral(v string) bool {
 	switch string(v) {
 	case "true", "false", "null":
 		return true
@@ -118,25 +139,26 @@ func validLiteral(v []byte) bool {
 	return i == len(v)
 }
 
-func parseFlatFast(b []byte, keys map[string]string) (flatFields, bool) {
+func parseFlatFast(b string, keys map[string]string, out flatFields) (flatFields, bool) {
 	i := skipSpace(b, 0)
 	if i >= len(b) || b[i] != '{' {
 		return nil, false
 	}
-	out := make(flatFields, 16)
 	i = skipSpace(b, i+1)
 	if i < len(b) && b[i] == '}' {
 		return out, skipSpace(b, i+1) == len(b)
 	}
 	for {
 		end, escaped, ok := scanString(b, i)
-		if !ok || escaped || !utf8.Valid(b[i+1:end-1]) { // let encoding/json decide
+		if !ok || escaped || !utf8.ValidString(b[i+1:end-1]) { // let encoding/json decide
 			return nil, false
 		}
-		key, seen := keys[string(b[i+1:end-1])] // lookup does not allocate
-		if !seen {
-			key = string(b[i+1 : end-1])
-			if keys != nil {
+		key := b[i+1 : end-1]
+		if keys != nil {
+			if interned, seen := keys[key]; seen {
+				key = interned
+			} else {
+				key = strings.Clone(key) // do not pin the row's text
 				keys[key] = key
 			}
 		}
@@ -155,14 +177,14 @@ func parseFlatFast(b []byte, keys map[string]string) (flatFields, bool) {
 			if !ok {
 				return nil, false
 			}
-			v.raw, v.isString = string(b[i:end]), true
+			v.raw, v.isString = b[i:end], true
 			// encoding/json resolves escapes and replaces invalid UTF-8.
-			if escaped || !utf8.Valid(b[i+1:end-1]) {
-				if json.Unmarshal(b[i:end], &v.str) != nil {
+			if escaped || !utf8.ValidString(b[i+1:end-1]) {
+				if json.Unmarshal([]byte(b[i:end]), &v.str) != nil {
 					return nil, false
 				}
 			} else {
-				v.str = string(b[i+1 : end-1])
+				v.str = b[i+1 : end-1]
 			}
 			i = end
 		case c == '{' || c == '[':
@@ -175,14 +197,14 @@ func parseFlatFast(b []byte, keys map[string]string) (flatFields, bool) {
 			if !validLiteral(b[start:i]) {
 				return nil, false
 			}
-			v.raw = string(b[start:i])
+			v.raw = b[start:i]
 			// encoding/json decodes null into a string as a no-op success.
 			v.isString = v.raw == "null"
 		}
-		if _, dup := out[key]; dup {
+		if _, dup := out.get(key); dup {
 			return nil, false // duplicate member: keep encoding/json semantics
 		}
-		out[key] = v
+		out = append(out, flatMember{key, v})
 		i = skipSpace(b, i)
 		if i >= len(b) {
 			return nil, false

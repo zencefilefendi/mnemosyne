@@ -377,7 +377,16 @@ func TestCostMoreThanTenThousandEventsAreNotTruncated(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	if _, err := db.ExecContext(ctx, `UPDATE cost_observations SET (event_id, received_at, harness, source_session_id,
+ source_timestamp, agent_id, parent_agent_id, turn_id, type) = (SELECT e.id, e.received_at, e.harness, e.source_session_id,
+ e.source_timestamp, e.agent_id, e.parent_agent_id, e.turn_id, e.type FROM events e WHERE e.sequence = cost_observations.sequence)
+ WHERE event_id = ''`); err != nil {
+		t.Fatal(err)
+	}
 	rows, watermark := costRecords(t, ctx, s, cost.Selection{SessionIDs: []string{"execution"}})
+	if rows[10001].Evidence[0].ID == "" || rows[10001].Evidence[0].ReceivedAt == "" {
+		t.Fatalf("cost row lost its event identity: %+v", rows[10001].Evidence[0])
+	}
 	if len(rows) != 10002 || watermark != first.Sequence+10001 || rows[10001].Evidence[0].Sequence != watermark {
 		t.Fatalf("cost evidence truncated: records=%d watermark=%d", len(rows), watermark)
 	}

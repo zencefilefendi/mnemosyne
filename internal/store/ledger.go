@@ -269,7 +269,7 @@ func migrateToLedger(ctx context.Context, tx *sql.Tx) error {
 	if err := backfillLedger(ctx, tx); err != nil {
 		return fmt.Errorf("build merkle log: %w", err)
 	}
-	return rebuildCostObservations(ctx, tx)
+	return deriveCostRows(ctx, tx)
 }
 
 // TreeHead is a log's size and root.
