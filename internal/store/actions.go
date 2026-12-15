@@ -1,0 +1,550 @@
+package store
+
+import (
+	"bytes"
+	"context"
+	"database/sql"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"reflect"
+	"strings"
+	"time"
+	"unicode"
+	"unicode/utf8"
+
+	"github.com/grahamhelton/atel/internal/model"
+)
+
+// The projection deliberately extracts only lifecycle metadata and input. Output
+// and unrelated context never cross the database boundary in an action listing.
+// Turn markers are included in the window, but never become actions themselves.
+// JSON -> extracts JSON text rather than SQL scalars, retaining booleans, null,
+// and numeric spelling without a lossy json_extract/json_quote round trip.
+func actionProjection(scope string) string {
+	return `WITH native AS (
+ SELECT sequence, id, received_at, session_id, harness, source_session_id,
+ source_timestamp, agent_id, parent_agent_id, turn_id, tool_call_id, tool_name, type,
+ ` + projectionBodySQL + ` AS body,
+ CASE WHEN harness IN ('omp','pi') THEN harness
+ WHEN type IN ('PreToolUse','PermissionRequest','PostToolUse') THEN 'codex_hook'
+ ELSE 'codex_stream' END AS channel,
+ sum(CASE WHEN type = 'turn.started' THEN 1 ELSE 0 END) OVER (
+ PARTITION BY session_id, harness, source_session_id, agent_id ORDER BY sequence) AS turn_generation
+ FROM events
+ WHERE ((harness IN ('omp','pi') AND type IN ('tool_call','tool_execution_start','tool_result',
+ 'tool_execution_end','tool_execution_update','tool_approval_requested','tool_approval_resolved'))
+ OR (harness = 'codex' AND type IN ('PreToolUse','PermissionRequest','PostToolUse',
+ 'item.started','item.completed','turn.started')))` + scope + `
+), observations AS (
+ SELECT *,
+ CASE WHEN tool_call_id <> '' THEN tool_call_id
+ WHEN channel IN ('omp','pi') AND json_type(body,'$.toolCallId') = 'text' THEN json_extract(body,'$.toolCallId')
+ WHEN channel = 'codex_hook' AND json_type(body,'$.tool_use_id') = 'text' THEN json_extract(body,'$.tool_use_id')
+ WHEN channel = 'codex_stream' AND json_type(body,'$.item.id') = 'text' THEN json_extract(body,'$.item.id')
+ ELSE '' END AS call_id,
+ CASE WHEN tool_name <> '' THEN tool_name
+ WHEN channel IN ('omp','pi') AND json_type(body,'$.toolName') = 'text' THEN json_extract(body,'$.toolName')
+ WHEN channel = 'codex_hook' AND json_type(body,'$.tool_name') = 'text' THEN json_extract(body,'$.tool_name')
+ WHEN channel = 'codex_stream' AND json_type(body,'$.item.tool_name') = 'text' THEN json_extract(body,'$.item.tool_name')
+ WHEN channel = 'codex_stream' AND json_type(body,'$.item.tool') = 'text' THEN json_extract(body,'$.item.tool')
+ WHEN channel = 'codex_stream' AND json_type(body,'$.item.type') = 'text' THEN json_extract(body,'$.item.type')
+ ELSE '' END AS tool,
+ CASE WHEN type IN ('tool_call','PreToolUse') THEN 'proposal'
+ WHEN type IN ('tool_execution_start','item.started') THEN 'start'
+ WHEN type IN ('tool_result','tool_execution_end','PostToolUse','item.completed') THEN 'result'
+ WHEN type = 'tool_execution_update' THEN 'update' ELSE 'approval' END AS stage,
+ CASE
+ WHEN type IN ('tool_execution_start','tool_execution_update') THEN body -> '$.args'
+ WHEN type IN ('tool_call','tool_result') THEN body -> '$.input'
+ WHEN type IN ('PreToolUse','PermissionRequest','PostToolUse') THEN body -> '$.tool_input'
+ WHEN type IN ('item.started','item.completed') THEN CASE json_extract(body,'$.item.type')
+ WHEN 'command_execution' THEN CASE WHEN json_type(body,'$.item.command') = 'text' THEN json_object('command',json_extract(body,'$.item.command')) END
+ WHEN 'mcp_tool_call' THEN body -> '$.item.arguments'
+ WHEN 'web_search' THEN CASE WHEN json_type(body,'$.item.action') IS NOT NULL THEN body -> '$.item.action'
+ WHEN json_type(body,'$.item.query') IS NOT NULL THEN json_object('query',json(body -> '$.item.query')) END
+ WHEN 'file_change' THEN CASE WHEN json_type(body,'$.item.changes') IS NOT NULL THEN json_object('changes',json(body -> '$.item.changes')) END
+ WHEN 'collab_tool_call' THEN CASE WHEN json_type(body,'$.item.prompt') IS NOT NULL THEN json_object('prompt',json(body -> '$.item.prompt')) END
+ END END AS input_json,
+ CASE WHEN type IN ('tool_execution_start','item.started') THEN 4
+ WHEN type = 'tool_execution_update' THEN 3
+ WHEN type IN ('tool_result','PostToolUse','item.completed') THEN 2 ELSE 1 END AS input_priority,
+ CASE WHEN json_type(body,'$.isError') IN ('true','false') THEN json_extract(body,'$.isError')
+ WHEN json_type(body,'$.result.isError') IN ('true','false') THEN json_extract(body,'$.result.isError')
+ WHEN json_type(body,'$.tool_response.isError') IN ('true','false') THEN json_extract(body,'$.tool_response.isError')
+ WHEN json_type(body,'$.item.result.isError') IN ('true','false') THEN json_extract(body,'$.item.result.isError') END AS tool_error,
+ CASE WHEN json_type(body,'$.exit_code') = 'integer' THEN json_extract(body,'$.exit_code')
+ WHEN json_type(body,'$.exitCode') = 'integer' THEN json_extract(body,'$.exitCode')
+ WHEN json_type(body,'$.details.exitCode') = 'integer' THEN json_extract(body,'$.details.exitCode')
+ WHEN json_type(body,'$.details.exit_code') = 'integer' THEN json_extract(body,'$.details.exit_code')
+ WHEN json_type(body,'$.result.exitCode') = 'integer' THEN json_extract(body,'$.result.exitCode')
+ WHEN json_type(body,'$.result.exit_code') = 'integer' THEN json_extract(body,'$.result.exit_code')
+ WHEN json_type(body,'$.result.details.exitCode') = 'integer' THEN json_extract(body,'$.result.details.exitCode')
+ WHEN json_type(body,'$.result.details.exit_code') = 'integer' THEN json_extract(body,'$.result.details.exit_code')
+ WHEN json_type(body,'$.tool_response.exit_code') = 'integer' THEN json_extract(body,'$.tool_response.exit_code')
+ WHEN json_type(body,'$.tool_response.exitCode') = 'integer' THEN json_extract(body,'$.tool_response.exitCode')
+ WHEN json_type(body,'$.item.exit_code') = 'integer' THEN json_extract(body,'$.item.exit_code') END AS exit_code,
+ CASE WHEN channel = 'pi' AND json_type(body,'$.durationMs') IN ('integer','real') THEN json_extract(body,'$.durationMs')
+ WHEN json_type(body,'$.details.wallTimeMs') IN ('integer','real') THEN json_extract(body,'$.details.wallTimeMs')
+ WHEN json_type(body,'$.result.details.wallTimeMs') IN ('integer','real') THEN json_extract(body,'$.result.details.wallTimeMs') END AS duration_ms,
+ CASE WHEN json_type(body,'$.approved') IN ('true','false') THEN json_extract(body,'$.approved') END AS approved
+ FROM native
+ WHERE body IS NOT NULL AND type <> 'turn.started' AND (channel <> 'codex_stream' OR
+ json_extract(body,'$.item.type') IN ('command_execution','mcp_tool_call','web_search','file_change','collab_tool_call'))
+), keyed AS (
+ SELECT sequence, id, received_at, session_id, harness, source_session_id, source_timestamp,
+ agent_id, parent_agent_id, channel, type, call_id, tool, stage, input_json, input_priority,
+ tool_error,
+ CASE WHEN typeof(exit_code) = 'integer' THEN exit_code END AS exit_code,
+ CASE WHEN duration_ms BETWEEN 0 AND 1.7976931348623157e308 THEN duration_ms END AS duration_ms,
+ approved,
+ json_array(session_id,harness,channel,source_session_id,agent_id,
+ CASE WHEN channel = 'codex_stream' THEN json_array(turn_generation,CASE WHEN turn_generation = 0 THEN turn_id ELSE '' END) ELSE '' END,
+ call_id,CASE WHEN call_id = '' THEN sequence ELSE 0 END) AS identity
+ FROM observations
+), grouped AS (
+ SELECT identity, min(sequence) AS anchor,
+ min(CASE WHEN stage = 'proposal' THEN sequence END) AS proposal,
+ min(CASE WHEN stage = 'start' THEN sequence END) AS start,
+ min(CASE WHEN stage = 'result' THEN sequence END) AS result,
+ min(CASE WHEN type = 'tool_execution_end' THEN sequence END) AS ending,
+ max(CASE WHEN stage = 'approval' THEN sequence END) AS approval,
+ max(CASE WHEN stage = 'update' THEN sequence END) AS updating
+ FROM keyed GROUP BY identity
+), inputs AS (
+ SELECT identity, sequence, input_json,
+ row_number() OVER (PARTITION BY identity ORDER BY input_priority DESC, sequence) AS preference
+ FROM keyed WHERE input_json IS NOT NULL
+)`
+}
+
+// A bounded observation contains no producer payload, context, or result body.
+type actionObservation struct {
+	model.Evidence
+	ToolError  *bool    `json:"tool_error"`
+	ExitCode   *int     `json:"exit_code"`
+	DurationMS *float64 `json:"duration_ms"`
+	Approved   *bool    `json:"approved"`
+}
+
+type projectedAction struct {
+	model.Action
+	input    json.RawMessage
+	inputID  string
+	proposal *actionObservation
+	start    *actionObservation
+	result   *actionObservation
+	ending   *actionObservation
+	approval *actionObservation
+	update   *actionObservation
+}
+
+func observationSQL(alias string) string {
+	// SQLite's default JSON real formatting loses significant digits; preserve
+	// the producer's float64 value through the observation JSON round trip.
+	return `CASE WHEN ` + alias + `.id IS NOT NULL THEN json_object('id',` + alias + `.id,'sequence',` + alias + `.sequence,'type',` + alias + `.type,'received_at',` + alias + `.received_at,'source_timestamp',` + alias + `.source_timestamp,'tool_error',CASE ` + alias + `.tool_error WHEN 0 THEN json('false') WHEN 1 THEN json('true') END,'exit_code',` + alias + `.exit_code,'duration_ms',json(CASE WHEN ` + alias + `.duration_ms IS NULL THEN 'null' ELSE printf('%!.17g',` + alias + `.duration_ms) END),'approved',CASE ` + alias + `.approved WHEN 0 THEN json('false') WHEN 1 THEN json('true') END) END`
+}
+
+func actionSelect(includeInput bool) string {
+	input, joins := "NULL,''", ""
+	if includeInput {
+		input = "i.input_json,coalesce(ie.id,'')"
+		joins = `
+ LEFT JOIN inputs i ON i.identity = g.identity AND i.preference = 1
+ LEFT JOIN keyed ie ON ie.sequence = i.sequence`
+	}
+	return ` SELECT a.id,a.sequence,a.session_id,a.harness,a.channel,a.source_session_id,a.agent_id,a.parent_agent_id,a.call_id,
+ coalesce(nullif(st.tool,''),nullif(p.tool,''),nullif(r.tool,''),a.tool),
+ ` + observationSQL("a") + `,` + observationSQL("p") + `,` + observationSQL("st") + `,` + observationSQL("r") + `,` + observationSQL("en") + `,` + observationSQL("ap") + `,` + observationSQL("up") + `,` + input + `
+ FROM grouped g JOIN keyed a ON a.sequence = g.anchor
+ LEFT JOIN keyed p ON p.sequence = g.proposal
+ LEFT JOIN keyed st ON st.sequence = g.start
+ LEFT JOIN keyed r ON r.sequence = g.result
+ LEFT JOIN keyed en ON en.sequence = g.ending
+ LEFT JOIN keyed ap ON ap.sequence = g.approval
+ LEFT JOIN keyed up ON up.sequence = g.updating` + joins
+}
+
+var actionSelectSQL = actionSelect(true)
+
+func scanAction(row scanner) (projectedAction, error) {
+	var a projectedAction
+	var refs [7]sql.NullString
+	var input sql.NullString
+	err := row.Scan(&a.ID, &a.Sequence, &a.SessionID, &a.Harness, &a.Channel, &a.SourceSessionID, &a.AgentID, &a.ParentAgentID, &a.ToolCallID, &a.ToolName,
+		&refs[0], &refs[1], &refs[2], &refs[3], &refs[4], &refs[5], &refs[6], &input, &a.inputID)
+	if err != nil {
+		return a, err
+	}
+	observations := [7]*actionObservation{}
+	for n, ref := range refs {
+		if !ref.Valid {
+			continue
+		}
+		var observation actionObservation
+		if err := json.Unmarshal([]byte(ref.String), &observation); err != nil {
+			return a, fmt.Errorf("decode action observation: %w", err)
+		}
+		observations[n] = &observation
+	}
+	a.FirstObserved = observations[0].Evidence
+	a.proposal, a.start, a.result, a.ending, a.approval, a.update = observations[1], observations[2], observations[3], observations[4], observations[5], observations[6]
+	a.State = "proposed"
+	if a.proposal != nil {
+		ref := a.proposal.Evidence
+		a.Proposed = &ref
+	}
+	if a.approval != nil && a.approval.Approved != nil && !*a.approval.Approved {
+		a.State = "denied"
+	}
+	if a.update != nil {
+		// Progress proves execution was observed, but not its start time.
+		a.State = "started"
+	}
+	if a.start != nil {
+		ref := a.start.Evidence
+		a.Started = &ref
+		a.State = "started"
+	}
+	if a.result != nil {
+		ref := a.result.Evidence
+		a.Result = &ref
+		a.State = "result_observed"
+	}
+	// Prefer terminal metadata, without inventing success or an exit status.
+	for _, ref := range []*actionObservation{a.result, a.ending} {
+		if ref == nil {
+			continue
+		}
+		if ref.ToolError != nil {
+			a.ToolError = ref.ToolError
+		}
+		if ref.ExitCode != nil {
+			a.ExitCode = ref.ExitCode
+		}
+		if ref.DurationMS != nil {
+			a.ReportedDurationMS = ref.DurationMS
+		}
+	}
+	if a.start != nil && a.result != nil {
+		start, e1 := time.Parse(time.RFC3339Nano, a.start.ReceivedAt)
+		end, e2 := time.Parse(time.RFC3339Nano, a.result.ReceivedAt)
+		if e1 == nil && e2 == nil && !end.Before(start) {
+			value := end.Sub(start).Nanoseconds()
+			a.ObservationIntervalNS = &value
+		}
+	}
+	a.Evidence = []model.Evidence{a.FirstObserved}
+	for _, ref := range []*actionObservation{a.proposal, a.start, a.result, a.ending, a.approval, a.update} {
+		if ref == nil {
+			continue
+		}
+		found := false
+		for _, existing := range a.Evidence {
+			if existing.ID == ref.ID {
+				found = true
+				break
+			}
+		}
+		if !found {
+			a.Evidence = append(a.Evidence, ref.Evidence)
+		}
+	}
+	if input.Valid {
+		a.input = json.RawMessage(input.String)
+	}
+	a.Preview = actionPreview(a.input)
+	return a, nil
+}
+
+func actionPreview(input json.RawMessage) string {
+	if len(input) == 0 {
+		return ""
+	}
+	var command struct {
+		Command string `json:"command"`
+	}
+	text := string(input)
+	if json.Unmarshal(input, &command) == nil && command.Command != "" {
+		text = command.Command
+	}
+	var out strings.Builder
+	count := 0
+	for _, r := range text {
+		if count == 160 {
+			break
+		}
+		if unicode.IsControl(r) || unicode.IsSpace(r) {
+			r = ' '
+		}
+		out.WriteRune(r)
+		count++
+	}
+	return out.String()
+}
+
+func (s *Store) Actions(ctx context.Context, q model.ActionQuery) ([]model.Action, error) {
+	if q.After < 0 || q.ThroughSequence < 0 || q.Limit < 0 || q.Limit > 10000 {
+		return nil, fmt.Errorf("action cursor, boundary, or limit: %w", model.ErrInvalid)
+	}
+	if q.Limit == 0 {
+		q.Limit = 50
+	}
+	tx, err := s.db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
+	if err != nil {
+		return nil, fmt.Errorf("begin action snapshot: %w", err)
+	}
+	defer tx.Rollback()
+	if q.SessionID != "" {
+		var exists int
+		err := tx.QueryRowContext(ctx, "SELECT 1 FROM sessions WHERE id = ?", q.SessionID).Scan(&exists)
+		if errors.Is(err, sql.ErrNoRows) {
+			return nil, fmt.Errorf("action session: %w", model.ErrNotFound)
+		}
+		if err != nil {
+			return nil, fmt.Errorf("look up action session: %w", err)
+		}
+	}
+	// Session and agent are identity partitions. Apply the inclusive boundary
+	// before lifecycle windows too; cursors and effective-tool filters go after grouping.
+	scope := ""
+	args := make([]any, 0, 7)
+	for _, filter := range []struct{ column, value string }{{"session_id", q.SessionID}, {"agent_id", q.AgentID}} {
+		if filter.value != "" {
+			scope += " AND " + filter.column + " = ?"
+			args = append(args, filter.value)
+		}
+	}
+	if q.ThroughSequence > 0 {
+		scope += " AND sequence <= ?"
+		args = append(args, q.ThroughSequence)
+	}
+	query := actionProjection(scope) + actionSelectSQL + " WHERE a.sequence > ?"
+	args = append(args, q.After)
+	if q.ToolName != "" {
+		query += " AND coalesce(nullif(st.tool,''),nullif(p.tool,''),nullif(r.tool,''),a.tool) = ?"
+		args = append(args, q.ToolName)
+	}
+	if q.Command != "" {
+		query += ` AND json_type(i.input_json,'$.command') = 'text' AND json_extract(i.input_json,'$.command') = ?`
+		args = append(args, q.Command)
+	}
+	query += " ORDER BY a.sequence"
+	// Searching streams only the selected canonical inputs, keeping one row
+	// plus the requested page in memory. Go's Unicode folding is not SQLite's
+	// ASCII-only lower(); wildcard characters have no special interpretation.
+	if q.Search == "" {
+		query += " LIMIT ?"
+		args = append(args, q.Limit)
+	}
+	rows, err := tx.QueryContext(ctx, query, args...)
+	if err != nil {
+		return nil, fmt.Errorf("project actions: %w", err)
+	}
+	defer rows.Close()
+	actions := make([]model.Action, 0)
+	for rows.Next() {
+		action, err := scanAction(rows)
+		if err != nil {
+			return nil, fmt.Errorf("read action: %w", err)
+		}
+		if q.Search != "" && !actionInputMatches(action.input, q.Search) {
+			continue
+		}
+		actions = append(actions, action.Action)
+		if len(actions) == q.Limit {
+			break
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("finish actions: %w", err)
+	}
+	return actions, nil
+}
+
+func actionInputMatches(input json.RawMessage, search string) bool {
+	if len(input) == 0 {
+		return false
+	}
+	var value any
+	decoder := json.NewDecoder(bytes.NewReader(input))
+	decoder.UseNumber()
+	if decoder.Decode(&value) != nil {
+		return false
+	}
+	needle := strings.ToLower(search)
+	var matches func(any) bool
+	matches = func(v any) bool {
+		switch v := v.(type) {
+		case string:
+			return strings.Contains(strings.ToLower(v), needle)
+		case json.Number:
+			return strings.Contains(string(v), needle)
+		case bool:
+			return strings.Contains(fmt.Sprint(v), needle)
+		case []any:
+			for _, child := range v {
+				if matches(child) {
+					return true
+				}
+			}
+		case map[string]any:
+			for _, child := range v {
+				if matches(child) {
+					return true
+				}
+			}
+		}
+		return false
+	}
+	return matches(value)
+}
+
+func (s *Store) Action(ctx context.Context, id string, opts model.ActionOptions) (model.ActionDetail, error) {
+	if strings.TrimSpace(id) == "" {
+		return model.ActionDetail{}, fmt.Errorf("action ID: %w", model.ErrInvalid)
+	}
+	if opts.ThroughSequence < 0 {
+		return model.ActionDetail{}, fmt.Errorf("action boundary: %w", model.ErrInvalid)
+	}
+	if opts.IncludeOutput && (opts.OutputLimit < 0 || opts.OutputLimit > 1048576) {
+		return model.ActionDetail{}, fmt.Errorf("action output limit: %w", model.ErrInvalid)
+	}
+	if opts.OutputLimit == 0 {
+		opts.OutputLimit = 8192
+	}
+	tx, err := s.db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
+	if err != nil {
+		return model.ActionDetail{}, fmt.Errorf("begin action snapshot: %w", err)
+	}
+	defer tx.Rollback()
+	// Resolve the event's full window partition first. Retain every turn and
+	// channel within it so an arbitrary event ID cannot become a new anchor.
+	var sessionID, harness, sourceSessionID, agentID string
+	err = tx.QueryRowContext(ctx, "SELECT session_id,harness,source_session_id,agent_id FROM events WHERE id = ?", id).Scan(&sessionID, &harness, &sourceSessionID, &agentID)
+	if errors.Is(err, sql.ErrNoRows) {
+		return model.ActionDetail{}, fmt.Errorf("action: %w", model.ErrNotFound)
+	}
+	if err != nil {
+		return model.ActionDetail{}, fmt.Errorf("look up action scope: %w", err)
+	}
+	scope := " AND session_id = ? AND harness = ? AND source_session_id = ? AND agent_id = ?"
+	args := make([]any, 0, 6)
+	args = append(args, sessionID, harness, sourceSessionID, agentID)
+	if opts.ThroughSequence > 0 {
+		scope += " AND sequence <= ?"
+		args = append(args, opts.ThroughSequence)
+	}
+	args = append(args, id)
+	a, err := scanAction(tx.QueryRowContext(ctx, actionProjection(scope)+actionSelectSQL+" WHERE a.id = ?", args...))
+	if errors.Is(err, sql.ErrNoRows) {
+		return model.ActionDetail{}, fmt.Errorf("action: %w", model.ErrNotFound)
+	}
+	if err != nil {
+		return model.ActionDetail{}, fmt.Errorf("read action: %w", err)
+	}
+	detail := model.ActionDetail{Action: a.Action}
+	if opts.IncludeInput {
+		detail.Input, detail.InputEventID = a.input, a.inputID
+		if a.proposal != nil && a.proposal.ID != a.inputID {
+			var requested sql.NullString
+			if err := tx.QueryRowContext(ctx, actionProposalInputSQL, a.proposal.ID).Scan(&requested); err != nil {
+				return model.ActionDetail{}, fmt.Errorf("read requested action input: %w", err)
+			}
+			if requested.Valid && !sameActionInput(json.RawMessage(requested.String), a.input) {
+				detail.RequestedInput, detail.RequestedInputEventID = json.RawMessage(requested.String), a.proposal.ID
+			}
+		}
+	}
+	if opts.IncludeOutput {
+		// The raw end result can differ from a transformed tool_result. Prefer
+		// that explicit original output; an update is only a last-resort partial.
+		candidates := []*actionObservation{a.ending, a.result}
+		if a.result == nil {
+			candidates = append(candidates, a.update)
+		}
+		for _, candidate := range candidates {
+			if candidate == nil {
+				continue
+			}
+			out, err := actionOutput(ctx, tx, candidate.ID, opts.OutputLimit, candidate == a.update)
+			if err != nil {
+				return model.ActionDetail{}, err
+			}
+			if out != nil {
+				detail.Output = out
+				break
+			}
+		}
+	}
+	return detail, nil
+}
+
+func sameActionInput(left, right json.RawMessage) bool {
+	var a, b any
+	leftDecoder := json.NewDecoder(bytes.NewReader(left))
+	leftDecoder.UseNumber()
+	rightDecoder := json.NewDecoder(bytes.NewReader(right))
+	rightDecoder.UseNumber()
+	if leftDecoder.Decode(&a) != nil || rightDecoder.Decode(&b) != nil {
+		return bytes.Equal(left, right)
+	}
+	return reflect.DeepEqual(a, b)
+}
+
+// Only --input needs proposal arguments in addition to the effective input.
+// Keep these potentially large values out of every observation's metadata.
+const actionProposalInputSQL = `WITH source AS (
+ SELECT type, ` + projectionBodySQL + ` AS body
+ FROM events WHERE id = ?
+) SELECT CASE
+ WHEN type = 'tool_call' THEN body -> '$.input'
+ WHEN type = 'PreToolUse' THEN body -> '$.tool_input'
+ END FROM source`
+
+// Output is rendered inside SQLite before transferring a bounded byte prefix.
+// Only named output fields are eligible; no search through arbitrary payloads.
+const actionOutputSQL = `WITH source AS (
+ SELECT type, ` + projectionBodySQL + ` AS body
+ FROM events WHERE id = ?
+), value AS (
+ SELECT CASE type
+ WHEN 'tool_execution_end' THEN body -> '$.result'
+ WHEN 'tool_result' THEN body -> '$.content'
+ WHEN 'tool_execution_update' THEN body -> '$.partialResult'
+ WHEN 'PostToolUse' THEN body -> '$.tool_response'
+ WHEN 'item.completed' THEN CASE
+ WHEN json_type(body,'$.item.aggregated_output') IS NOT NULL THEN body -> '$.item.aggregated_output'
+ WHEN json_type(body,'$.item.result') IS NOT NULL THEN body -> '$.item.result'
+ WHEN json_type(body,'$.item.results') IS NOT NULL THEN body -> '$.item.results'
+ WHEN json_type(body,'$.item.output') IS NOT NULL THEN body -> '$.item.output' END
+ END AS raw FROM source
+), content AS (
+ SELECT CASE WHEN json_type(raw,'$.content') IS NOT NULL THEN raw -> '$.content' ELSE raw END AS raw FROM value
+), rendered AS (
+ SELECT CASE WHEN json_type(raw) = 'text' THEN json_extract(raw,'$')
+ WHEN json_type(raw) = 'array' AND NOT EXISTS (
+ SELECT 1 FROM json_each(raw) WHERE CASE WHEN type = 'object' THEN json_type(value,'$.text') END IS NOT 'text') THEN
+ coalesce((SELECT group_concat(json_extract(value,'$.text'),char(10)) FROM json_each(raw)),'')
+ ELSE raw END AS text,
+ CASE WHEN json_type(raw) = 'text' OR (json_type(raw) = 'array' AND NOT EXISTS (
+ SELECT 1 FROM json_each(raw) WHERE CASE WHEN type = 'object' THEN json_type(value,'$.text') END IS NOT 'text')) THEN 'text' ELSE 'json' END AS format
+ FROM content WHERE raw IS NOT NULL
+) SELECT substr(CAST(text AS BLOB),1,?),length(CAST(text AS BLOB)),format FROM rendered`
+
+func actionOutput(ctx context.Context, tx *sql.Tx, id string, limit int, partial bool) (*model.ActionOutput, error) {
+	var prefix []byte
+	var size int
+	var format string
+	err := tx.QueryRowContext(ctx, actionOutputSQL, id, limit).Scan(&prefix, &size, &format)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, fmt.Errorf("read action output: %w", err)
+	}
+	for len(prefix) > 0 && !utf8.Valid(prefix) {
+		prefix = prefix[:len(prefix)-1]
+	}
+	return &model.ActionOutput{EventID: id, Text: string(prefix), Format: format, Partial: partial, Truncated: size > len(prefix), CapturedBytes: size, LimitBytes: limit}, nil
+}

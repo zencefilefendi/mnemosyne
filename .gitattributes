@@ -1,0 +1,5 @@
+/.omp export-ignore
+/.atel export-ignore
+/.telemetry export-ignore
+/bin export-ignore
+/dist export-ignore

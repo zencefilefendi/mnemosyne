@@ -1,0 +1,571 @@
+package cli
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"flag"
+	"fmt"
+	"github.com/grahamhelton/atel/internal/adapters"
+	"github.com/grahamhelton/atel/internal/model"
+	"github.com/grahamhelton/atel/internal/store"
+	"io"
+	"os"
+	"path/filepath"
+	"strconv"
+	"strings"
+)
+
+// App keeps presentation at the edge. Every read opens the database read-only.
+type App struct {
+	in       io.Reader
+	out, err io.Writer
+	project  string
+	json     bool
+	version  string
+}
+
+type usageError struct{ message string }
+
+func (e usageError) Error() string           { return e.message }
+func usage(format string, args ...any) error { return usageError{fmt.Sprintf(format, args...)} }
+
+func Run(args []string, in io.Reader, out, stderr io.Writer, version string) int {
+	a := &App{in: in, out: out, err: stderr, version: version}
+	code, err := a.execute(context.Background(), args)
+	if err == nil {
+		return code
+	}
+	fmt.Fprintln(stderr, "atel:", terminalText(err.Error(), false))
+	var u usageError
+	switch {
+	case errors.As(err, &u), errors.Is(err, model.ErrInvalid):
+		return 2
+	case errors.Is(err, model.ErrNotFound):
+		return 4
+	case errors.Is(err, model.ErrConflict):
+		return 5
+	default:
+		return 1
+	}
+}
+
+func (a *App) flags(name string) *flag.FlagSet {
+	f := flag.NewFlagSet(name, flag.ContinueOnError)
+	f.SetOutput(io.Discard)
+	return f
+}
+
+func parse(f *flag.FlagSet, args []string) error {
+	if err := f.Parse(args); err != nil {
+		return usage("%s: %v (see --help)", f.Name(), err)
+	}
+	return nil
+}
+
+func (a *App) execute(ctx context.Context, args []string) (int, error) {
+	f := a.flags("atel")
+	f.StringVar(&a.project, "project", os.Getenv("ATEL_PROJECT"), "project directory")
+	f.BoolVar(&a.json, "json", false, "structured result")
+	help := f.Bool("help", false, "help")
+	if err := parse(f, args); err != nil {
+		return 0, err
+	}
+	args = f.Args()
+	if *help || len(args) == 0 {
+		_, err := io.WriteString(a.out, helpText)
+		return 0, err
+	}
+	command := args[0]
+	args = args[1:]
+	helpArgs := args
+	if command == "run" && len(args) > 0 {
+		helpArgs = args[:1] // Remaining arguments belong to the child.
+	}
+	for _, arg := range helpArgs {
+		if arg == "--" {
+			break
+		}
+		if arg == "--help" || arg == "-h" {
+			return 0, a.commandHelp(command)
+		}
+	}
+	switch command {
+	case "version":
+		if len(args) != 0 {
+			return 0, usage("version takes no arguments")
+		}
+		return 0, a.print(map[string]string{"version": a.version}, "atel "+terminalText(a.version, false)+"\n")
+	case "skill":
+		text := skillText
+		if len(args) == 1 && args[0] == "analyst" {
+			text = analystSkillText
+		} else if len(args) != 0 {
+			return 0, usage("skill accepts only optional analyst")
+		}
+		_, err := io.WriteString(a.out, text)
+		return 0, err
+	case "init":
+		return 0, a.init(ctx, args)
+	case "attach":
+		return 0, a.attach(ctx, args)
+	case "ingest":
+		return 0, a.ingest(ctx, args)
+	case "hook":
+		return 0, a.hook(ctx, args)
+	case "run":
+		return a.launch(ctx, args)
+	case "sessions":
+		return 0, a.sessions(ctx, args)
+	case "show":
+		return 0, a.show(ctx, args)
+	case "events":
+		return 0, a.events(ctx, args)
+	case "actions":
+		return 0, a.actions(ctx, args)
+	case "action":
+		return 0, a.action(ctx, args)
+	case "cost":
+		return 0, a.cost(ctx, args)
+	case "report":
+		return 0, a.report(ctx, args)
+	case "scope":
+		return 0, a.scope(ctx, args)
+	case "summary":
+		return 0, a.summary(ctx, args)
+	case "timeline":
+		return 0, a.timeline(ctx, args)
+	case "doctor":
+		return 0, a.doctor(ctx, args)
+	case "backup":
+		return 0, a.backup(ctx, args)
+	case "session":
+		return 0, a.sessionEnd(ctx, args)
+	default:
+		return 0, usage("unknown command %q (see atel --help)", command)
+	}
+}
+
+func (a *App) print(value any, text string) error {
+	if a.json {
+		return json.NewEncoder(a.out).Encode(value)
+	}
+	_, err := io.WriteString(a.out, text)
+	return err
+}
+
+func (a *App) root(existing bool) (string, error) {
+	p := a.project
+	if p == "" {
+		var err error
+		p, err = os.Getwd()
+		if err != nil {
+			return "", err
+		}
+	}
+	abs, err := filepath.Abs(p)
+	if err != nil {
+		return "", err
+	}
+	if existing && a.project == "" {
+		return store.Discover(abs)
+	}
+	return abs, nil
+}
+
+func (a *App) open(ctx context.Context, write bool) (*store.Store, error) {
+	root, err := a.root(true)
+	if err != nil {
+		return nil, err
+	}
+	return store.Open(ctx, root, write)
+}
+
+const piCaptureNotice = "Pi records user prompts, tool arguments and results, and model usage by default. These can contain secrets. Set ATEL_PI_TOOLS=0 before starting Pi for metadata only, or ATEL_PI_PROMPTS=0 or ATEL_PI_USAGE=0 to omit those events.\n"
+
+func (a *App) init(ctx context.Context, args []string) error {
+	f := a.flags("init")
+	storageOnly := f.Bool("storage-only", false, "create only the database")
+	if err := parse(f, args); err != nil {
+		return err
+	}
+	if f.NArg() != 0 {
+		return usage("init takes no positional arguments; select a directory with --project")
+	}
+	root, err := a.root(false)
+	if err != nil {
+		return err
+	}
+	if !*storageOnly {
+		if err := adapters.PrepareProject(root); err != nil {
+			return err
+		}
+	}
+	p, err := store.Init(ctx, root)
+	if err != nil {
+		return err
+	}
+	if *storageOnly {
+		return a.print(p, fmt.Sprintf("Storage only. Database: %s\n", terminalText(p.Database, false)))
+	}
+	bin, err := executable()
+	if err != nil {
+		return err
+	}
+	setup, err := adapters.SetupProject(p.Root, bin)
+	if err != nil {
+		return err
+	}
+	return a.print(struct {
+		model.Project
+		adapters.SetupResult
+	}{p, setup}, renderInit(p, setup, terminalColor(a.out)))
+}
+
+func executable() (string, error) {
+	p, err := os.Executable()
+	if err != nil {
+		return "", err
+	}
+	return filepath.EvalSymlinks(p)
+}
+
+func (a *App) attach(ctx context.Context, args []string) error {
+	if len(args) == 2 && args[0] == "--global" && args[1] == "pi" {
+		bin, err := executable()
+		if err != nil {
+			return err
+		}
+		path, err := adapters.InstallPiAuto(bin)
+		if err != nil {
+			return err
+		}
+		return a.print(map[string]string{"harness": "pi", "path": path, "state": "configured", "scope": "user"}, fmt.Sprintf("Configured Pi auto-capture: %s\n", terminalText(path, false))+piCaptureNotice)
+	}
+	if len(args) != 1 || (args[0] != "omp" && args[0] != "codex" && args[0] != "pi") {
+		return usage("attach requires pi, omp, or codex")
+	}
+	s, err := a.open(ctx, false)
+	if err != nil {
+		return err
+	}
+	p, err := s.Project(ctx)
+	s.Close()
+	if err != nil {
+		return err
+	}
+	bin, err := executable()
+	if err != nil {
+		return err
+	}
+	path, err := adapters.Attach(p.Root, args[0], bin)
+	if err != nil {
+		return err
+	}
+	text := fmt.Sprintf("Configured %s: %s\n", args[0], terminalText(path, false))
+	if args[0] == "pi" {
+		text += piCaptureNotice
+	}
+	if args[0] == "codex" {
+		text += "In Codex, use /hooks to review and trust atel hooks. Configuration alone does not prove capture.\n"
+	}
+	return a.print(map[string]string{"harness": args[0], "path": path, "state": "configured"}, text)
+}
+
+func (a *App) ingest(ctx context.Context, args []string) error {
+	f := a.flags("ingest")
+	harness := f.String("harness", "", "source harness")
+	session := f.String("session", os.Getenv("ATEL_SESSION_ID"), "capture execution ID")
+	source := f.String("source-session", "", "source conversation ID")
+	cwd := f.String("cwd", "", "source working directory")
+	agent := f.String("agent", "", "source agent ID")
+	parent := f.String("parent-agent", "", "source parent agent ID")
+	sourceEvent := f.String("source-event", "", "stable source event ID")
+	eventType := f.String("type", "", "event type override")
+	file := f.String("file", "-", "JSON payload path or -")
+	if err := parse(f, args); err != nil {
+		return err
+	}
+	if f.NArg() != 0 || *harness == "" || *session == "" {
+		return usage("ingest requires --harness and --session")
+	}
+	raw, err := a.payload(*file)
+	if err != nil {
+		return err
+	}
+	input, err := adapters.Normalize(*harness, *session, raw)
+	if err != nil {
+		return err
+	}
+	if *source != "" {
+		input.SourceSessionID = *source
+	}
+	if *cwd != "" {
+		input.WorkingDirectory = *cwd
+	}
+	if *agent != "" {
+		input.AgentID = *agent
+	}
+	if *parent != "" {
+		input.ParentAgentID = *parent
+	}
+	if *sourceEvent != "" {
+		input.SourceEventID = *sourceEvent
+	}
+	if *eventType != "" {
+		input.Type = *eventType
+	}
+	s, err := a.open(ctx, true)
+	if err != nil {
+		return err
+	}
+	defer s.Close()
+	receipt, err := s.Record(ctx, input)
+	if err != nil {
+		return err
+	}
+	return a.print(receipt, fmt.Sprintf("%s  committed sequence %d\n", receipt.ID, receipt.Sequence))
+}
+
+func (a *App) payload(file string) ([]byte, error) {
+	if file == "-" {
+		return io.ReadAll(a.in)
+	}
+	raw, err := os.ReadFile(file)
+	if err != nil {
+		return nil, fmt.Errorf("read payload: %w", err)
+	}
+	return raw, nil
+}
+
+// hook intentionally emits nothing on stdout: many hook events interpret stdout
+// as instructions to the model. A receipt here would alter the captured run.
+func (a *App) hook(ctx context.Context, args []string) error {
+	if len(args) != 1 || args[0] != "codex" {
+		return usage("hook requires codex")
+	}
+	raw, err := io.ReadAll(a.in)
+	if err != nil {
+		return err
+	}
+	input, err := adapters.Normalize("codex", "", raw)
+	if err != nil {
+		return err
+	}
+	if input.Type == "" || input.SourceSessionID == "" {
+		return usage("Codex hook requires hook_event_name and session_id")
+	}
+	s, err := a.open(ctx, true)
+	if err != nil {
+		return err
+	}
+	defer s.Close()
+	capture := os.Getenv("ATEL_SESSION_ID")
+	if capture == "" {
+		var fields struct {
+			Source string `json:"source"`
+		}
+		if err := json.Unmarshal(raw, &fields); err != nil {
+			return usage("invalid hook JSON")
+		}
+		fresh := input.Type == "SessionStart" && (fields.Source == "startup" || fields.Source == "resume" || fields.Source == "fork")
+		// Only a standalone source shutdown closes its session; a launched
+		// process has its own independent exit observation.
+		_, err = s.RecordSource(ctx, input, store.SourceLifecycle{Rotate: fresh, End: input.Type == "SessionEnd"})
+		return err
+	}
+	input.SessionID = capture
+	_, err = s.Record(ctx, input)
+	return err
+}
+
+func (a *App) sessions(ctx context.Context, args []string) error {
+	f := a.flags("sessions")
+	limit := f.Int("limit", 50, "maximum sessions")
+	before := f.String("before", "", "exclusive session ID from the preceding page")
+	if err := parse(f, args); err != nil {
+		return err
+	}
+	if f.NArg() != 0 || *limit < 1 || *limit > 10000 {
+		return usage("sessions: --limit must be 1..10000")
+	}
+	s, err := a.open(ctx, false)
+	if err != nil {
+		return err
+	}
+	defer s.Close()
+	rows, err := s.Sessions(ctx, *limit, *before)
+	if err != nil {
+		return err
+	}
+	var b strings.Builder
+	if len(rows) == 0 {
+		b.WriteString("No sessions.\n")
+	}
+	for _, r := range rows {
+		state := "end not observed"
+		if r.EndedAt != "" {
+			state = "ended"
+		}
+		fmt.Fprintf(&b, "%s  %-7s %s  events=%d  %s\n", terminalText(r.ID, false), terminalText(r.Harness, false), terminalText(r.StartedAt, false), r.EventCount, state)
+	}
+	return a.print(rows, b.String())
+}
+
+func (a *App) show(ctx context.Context, args []string) error {
+	if len(args) != 1 {
+		return usage("show requires an execution session ID")
+	}
+	s, err := a.open(ctx, false)
+	if err != nil {
+		return err
+	}
+	defer s.Close()
+	row, err := s.Session(ctx, args[0])
+	if err != nil {
+		return err
+	}
+	end := row.EndedAt
+	if end == "" {
+		end = "not observed"
+	}
+	exit := "unknown"
+	if row.ExitCode != nil {
+		exit = strconv.Itoa(*row.ExitCode)
+	}
+	return a.print(row, fmt.Sprintf("%s\nHarness: %s\nSource conversation: %s\nDirectory: %s\nStarted: %s\nEnded: %s\nExit code: %s\nEvents: %d\n", terminalText(row.ID, false), terminalText(row.Harness, false), terminalText(row.SourceSessionID, false), terminalText(row.WorkingDirectory, false), terminalText(row.StartedAt, false), terminalText(end, false), exit, row.EventCount))
+}
+
+func (a *App) events(ctx context.Context, args []string) error {
+	f := a.flags("events")
+	session := f.String("session", "", "capture execution ID")
+	after := f.Int64("after", 0, "exclusive ingestion sequence")
+	through := f.Int64("through", 0, "positive inclusive snapshot sequence")
+	limit := f.Int("limit", 100, "maximum events")
+	if err := parse(f, args); err != nil {
+		return err
+	}
+	if f.NArg() != 0 || *limit < 1 || *limit > 10000 || *after < 0 || *through < 0 || (flagProvided(f, "through") && *through == 0) {
+		return usage("events: --limit must be 1..10000; --after must be nonnegative; --through must be positive")
+	}
+	s, err := a.open(ctx, false)
+	if err != nil {
+		return err
+	}
+	defer s.Close()
+	if *session != "" {
+		if _, err := s.Session(ctx, *session); err != nil {
+			return err
+		}
+	}
+	rows, err := s.Events(ctx, *session, *after, *through, *limit)
+	if err != nil {
+		return err
+	}
+	var b strings.Builder
+	if len(rows) == 0 {
+		b.WriteString("No events.\n")
+	}
+	for _, r := range rows {
+		fmt.Fprintf(&b, "%d  %s  %s  %s", r.Sequence, terminalText(r.ID, false), terminalText(r.ReceivedAt, false), terminalText(r.Type, false))
+		if r.ProjectionIssue != "" {
+			fmt.Fprintf(&b, "  raw-only=%s", r.ProjectionIssue)
+		} else if r.ToolName != "" {
+			fmt.Fprintf(&b, "  tool=%s call=%s", terminalText(r.ToolName, false), terminalText(r.ToolCallID, false))
+		}
+		b.WriteByte('\n')
+	}
+	return a.print(rows, b.String())
+}
+
+func (a *App) doctor(ctx context.Context, args []string) error {
+	if len(args) != 0 {
+		return usage("doctor takes no arguments")
+	}
+	s, err := a.open(ctx, false)
+	if err != nil {
+		return err
+	}
+	defer s.Close()
+	if err := s.Check(ctx); err != nil {
+		return err
+	}
+	p, err := s.Project(ctx)
+	if err != nil {
+		return err
+	}
+	configured := map[string]any{}
+	for _, h := range []string{"omp", "codex", "pi"} {
+		state, err := adapters.Inspect(p.Root, h)
+		if err != nil {
+			return err
+		}
+		configured[h] = state
+	}
+	rows, err := s.Sessions(ctx, 10, "")
+	if err != nil {
+		return err
+	}
+	observations := map[string]int64{}
+	for _, row := range rows {
+		observations[row.Harness] += row.EventCount
+	}
+	issues, err := s.ProjectionIssues(ctx)
+	if err != nil {
+		return err
+	}
+	value := map[string]any{"project": p, "database_check": "ok", "projection_issues": issues, "adapters": configured, "recent_event_counts": observations, "trust": "not verified; review Codex /hooks", "coverage": "Only events exposed by the selected harness integration are observable."}
+	var b strings.Builder
+	fmt.Fprintf(&b, "Project: %s\nDatabase: %s\nIntegrity: ok\n", terminalText(p.Root, false), terminalText(p.Database, false))
+	if len(issues) > 0 {
+		fmt.Fprintf(&b, "Raw-only events: unsupported JSON=%d; duplicate keys=%d (inspect with events)\n", issues["unsupported_json"], issues["duplicate_json_key"])
+	}
+	for _, h := range []string{"omp", "codex", "pi"} {
+		encoded, _ := json.Marshal(configured[h])
+		fmt.Fprintf(&b, "%s: %s; events in latest 10 sessions=%d\n", h, terminalText(string(encoded), false), observations[h])
+	}
+	b.WriteString("Codex trust: not verified; review /hooks. Configured is not proof of capture.\nCoverage: native harness events only; nested operations and truncated output may be missing.\n")
+	return a.print(value, b.String())
+}
+
+func (a *App) backup(ctx context.Context, args []string) error {
+	if len(args) != 1 {
+		return usage("backup requires a new destination file")
+	}
+	destination, err := filepath.Abs(args[0])
+	if err != nil {
+		return err
+	}
+	s, err := a.open(ctx, false)
+	if err != nil {
+		return err
+	}
+	defer s.Close()
+	if err := s.Backup(ctx, destination); err != nil {
+		return err
+	}
+	return a.print(map[string]string{"path": destination}, "Created consistent backup: "+terminalText(destination, false)+"\n")
+}
+
+func (a *App) sessionEnd(ctx context.Context, args []string) error {
+	if len(args) < 2 || len(args) > 3 || args[0] != "end" {
+		return usage("session end SESSION_ID [EXIT_CODE]")
+	}
+	var code *int
+	if len(args) == 3 {
+		v, err := strconv.Atoi(args[2])
+		if err != nil {
+			return usage("exit code must be an integer")
+		}
+		code = &v
+	}
+	s, err := a.open(ctx, true)
+	if err != nil {
+		return err
+	}
+	defer s.Close()
+	if err := s.EndSession(ctx, args[1], code); err != nil {
+		return err
+	}
+	return a.print(map[string]string{"id": args[1], "state": "ended"}, terminalText(args[1], false)+"  end recorded\n")
+}

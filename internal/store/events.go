@@ -1,0 +1,177 @@
+package store
+
+import (
+	"bytes"
+	"context"
+	"database/sql"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"strings"
+
+	"github.com/grahamhelton/atel/internal/model"
+)
+
+const eventColumns = `sequence, id, received_at, session_id, harness, source_session_id, harness_version, adapter_version, type, source_event_id, source_timestamp, agent_id, parent_agent_id, turn_id, tool_call_id, tool_name, working_directory, payload, coalesce((` + projectionIssueSQL + `),'')`
+
+func scanEvent(row scanner) (model.Event, error) {
+	var event model.Event
+	err := row.Scan(&event.Sequence, &event.ID, &event.ReceivedAt, &event.SessionID, &event.Harness, &event.SourceSessionID, &event.HarnessVersion, &event.AdapterVersion, &event.Type, &event.SourceEventID, &event.SourceTimestamp, &event.AgentID, &event.ParentAgentID, &event.TurnID, &event.ToolCallID, &event.ToolName, &event.WorkingDirectory, &event.Payload, &event.ProjectionIssue)
+	return event, err
+}
+
+func validateInput(in model.Input, standalone bool) error {
+	if (!standalone && strings.TrimSpace(in.SessionID) == "") || strings.TrimSpace(in.Harness) == "" || strings.TrimSpace(in.AdapterVersion) == "" || strings.TrimSpace(in.Type) == "" {
+		return fmt.Errorf("session ID, harness, adapter version, and event type are required: %w", model.ErrInvalid)
+	}
+	if !json.Valid(in.Payload) {
+		return fmt.Errorf("event payload must be valid JSON: %w", model.ErrInvalid)
+	}
+	if in.SourceTimestamp != "" && !validTimestamp(in.SourceTimestamp) {
+		return fmt.Errorf("invalid source event timestamp: %w", model.ErrInvalid)
+	}
+	return nil
+}
+
+func (s *Store) Record(ctx context.Context, in model.Input) (model.Receipt, error) {
+	return s.record(ctx, in, nil)
+}
+
+// SourceLifecycle describes only standalone source transitions.
+type SourceLifecycle struct {
+	Rotate bool
+	End    bool
+}
+
+// RecordSource commits a standalone observation, any mapping rotation, and
+// optional source shutdown together. Launched captures use Record instead.
+func (s *Store) RecordSource(ctx context.Context, in model.Input, lifecycle SourceLifecycle) (model.Receipt, error) {
+	if in.SessionID != "" {
+		return model.Receipt{}, fmt.Errorf("standalone event has explicit execution ID: %w", model.ErrInvalid)
+	}
+	return s.record(ctx, in, &lifecycle)
+}
+
+func (s *Store) record(ctx context.Context, in model.Input, source *SourceLifecycle) (model.Receipt, error) {
+	if err := s.requireWritable(); err != nil {
+		return model.Receipt{}, err
+	}
+	if err := validateInput(in, source != nil); err != nil {
+		return model.Receipt{}, err
+	}
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return model.Receipt{}, fmt.Errorf("begin event capture: %w", err)
+	}
+	defer tx.Rollback()
+	if source != nil {
+		in.SessionID, err = resolveSourceID(ctx, tx, in.Harness, in.SourceSessionID, source.Rotate, in.WorkingDirectory)
+		if err != nil {
+			return model.Receipt{}, err
+		}
+	}
+	receipt, err := recordEvent(ctx, tx, in)
+	if err != nil {
+		return model.Receipt{}, err
+	}
+	if source != nil && source.End {
+		if err := endSession(ctx, tx, in.SessionID, nil); err != nil {
+			return model.Receipt{}, err
+		}
+	}
+	if err := tx.Commit(); err != nil {
+		return model.Receipt{}, fmt.Errorf("commit captured event: %w", err)
+	}
+	return receipt, nil
+}
+
+func recordEvent(ctx context.Context, tx *sql.Tx, in model.Input) (model.Receipt, error) {
+	var harness, sourceID string
+	err := tx.QueryRowContext(ctx, "SELECT harness, source_session_id FROM sessions WHERE id = ?", in.SessionID).Scan(&harness, &sourceID)
+	if errors.Is(err, sql.ErrNoRows) {
+		session := model.Session{
+			ID: in.SessionID, Harness: in.Harness, SourceSessionID: in.SourceSessionID,
+			HarnessVersion: in.HarnessVersion, AdapterVersion: in.AdapterVersion,
+			WorkingDirectory: in.WorkingDirectory,
+		}
+		if err := insertSession(ctx, tx, session); err != nil {
+			return model.Receipt{}, err
+		}
+	} else if err != nil {
+		return model.Receipt{}, fmt.Errorf("look up event capture session: %w", err)
+	} else {
+		if harness != in.Harness {
+			return model.Receipt{}, fmt.Errorf("event harness conflicts with capture session: %w", model.ErrConflict)
+		}
+		if sourceID == "" && in.SourceSessionID != "" {
+			if _, err := tx.ExecContext(ctx, "UPDATE sessions SET source_session_id = ? WHERE id = ?", in.SourceSessionID, in.SessionID); err != nil {
+				return model.Receipt{}, fmt.Errorf("set initial source session: %w", err)
+			}
+		}
+	}
+	if in.SourceEventID != "" {
+		existing, err := scanEvent(tx.QueryRowContext(ctx, "SELECT "+eventColumns+" FROM events WHERE session_id = ? AND harness = ? AND source_session_id = ? AND agent_id = ? AND type = ? AND source_event_id = ?", in.SessionID, in.Harness, in.SourceSessionID, in.AgentID, in.Type, in.SourceEventID))
+		if err == nil {
+			if !bytes.Equal(existing.Payload, in.Payload) {
+				return model.Receipt{}, fmt.Errorf("source event identity has different payload bytes: %w", model.ErrConflict)
+			}
+			if existing.HarnessVersion != in.HarnessVersion || existing.AdapterVersion != in.AdapterVersion || existing.SourceTimestamp != in.SourceTimestamp || existing.ParentAgentID != in.ParentAgentID || existing.TurnID != in.TurnID || existing.ToolCallID != in.ToolCallID || existing.ToolName != in.ToolName || existing.WorkingDirectory != in.WorkingDirectory {
+				return model.Receipt{}, fmt.Errorf("source event identity has different envelope evidence: %w", model.ErrConflict)
+			}
+			return model.Receipt{ID: existing.ID, Sequence: existing.Sequence, Duplicate: true}, nil
+		}
+		if !errors.Is(err, sql.ErrNoRows) {
+			return model.Receipt{}, fmt.Errorf("look up source event identity: %w", err)
+		}
+	}
+	receipt := model.Receipt{ID: model.NewID()}
+	result, err := tx.ExecContext(ctx, `INSERT INTO events (id, received_at, session_id, harness, source_session_id, harness_version, adapter_version, type, source_event_id, source_timestamp, agent_id, parent_agent_id, turn_id, tool_call_id, tool_name, working_directory, payload) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, receipt.ID, model.Now(), in.SessionID, in.Harness, in.SourceSessionID, in.HarnessVersion, in.AdapterVersion, in.Type, in.SourceEventID, in.SourceTimestamp, in.AgentID, in.ParentAgentID, in.TurnID, in.ToolCallID, in.ToolName, in.WorkingDirectory, []byte(in.Payload))
+	if err != nil {
+		return model.Receipt{}, fmt.Errorf("insert captured event: %w", err)
+	}
+	receipt.Sequence, err = result.LastInsertId()
+	if err != nil {
+		return model.Receipt{}, fmt.Errorf("read captured event sequence: %w", err)
+	}
+	return receipt, nil
+}
+
+// Events reads sequence-ordered evidence after the exclusive cursor and through
+// the inclusive boundary. A zero through leaves the read unbounded.
+func (s *Store) Events(ctx context.Context, sessionID string, after, through int64, limit int) ([]model.Event, error) {
+	if after < 0 || through < 0 || limit < 0 {
+		return nil, fmt.Errorf("event cursor, boundary, and limit must not be negative: %w", model.ErrInvalid)
+	}
+	query := "SELECT " + eventColumns + " FROM events WHERE sequence > ?"
+	args := []any{after}
+	if through > 0 {
+		query += " AND sequence <= ?"
+		args = append(args, through)
+	}
+	if sessionID != "" {
+		query += " AND session_id = ?"
+		args = append(args, sessionID)
+	}
+	query += " ORDER BY sequence"
+	if limit > 0 {
+		query += " LIMIT ?"
+		args = append(args, limit)
+	}
+	rows, err := s.db.QueryContext(ctx, query, args...)
+	if err != nil {
+		return nil, fmt.Errorf("list captured events: %w", err)
+	}
+	defer rows.Close()
+	events := make([]model.Event, 0)
+	for rows.Next() {
+		event, err := scanEvent(rows)
+		if err != nil {
+			return nil, fmt.Errorf("read captured event: %w", err)
+		}
+		events = append(events, event)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("finish captured events: %w", err)
+	}
+	return events, nil
+}

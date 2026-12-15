@@ -1,0 +1,426 @@
+package adapters
+
+import (
+	"bytes"
+	_ "embed"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+
+	"github.com/grahamhelton/atel/internal/model"
+)
+
+//go:embed omp.ts
+var ompSource []byte
+
+//go:embed pi.ts
+var piSource []byte
+
+const hookMarker = ": atel-adapter=1; "
+
+var codexEvents = []string{
+	"SessionStart", "SessionEnd", "UserPromptSubmit", "PreToolUse", "PermissionRequest",
+	"PostToolUse", "SubagentStart", "SubagentStop", "Stop", "Interrupt", "PreCompact",
+	"PostCompact", "PreModelRequest", "PostModelRequest",
+}
+
+// Attach changes project files only. It never writes trust decisions or enables
+// globally disabled hooks; Codex must admit project configuration itself.
+func Attach(root, harness, executable string) (string, error) {
+	root, err := projectRoot(root)
+	if err != nil {
+		return "", err
+	}
+	executable, err = filepath.Abs(executable)
+	if err != nil {
+		return "", err
+	}
+	if strings.ContainsRune(executable, '\x00') {
+		return "", fmt.Errorf("%w: executable contains NUL", model.ErrInvalid)
+	}
+	switch harness {
+	case "omp", "pi":
+		dir := "." + harness
+		if err := ensureLocalDir(root, dir, "extensions"); err != nil {
+			return "", err
+		}
+		path := filepath.Join(root, dir, "extensions", "atel.ts")
+		existing, err := readLocal(path)
+		if err != nil {
+			return "", err
+		}
+		if existing != nil && !bytes.HasPrefix(existing, []byte("// atel-adapter=1\n")) {
+			return "", fmt.Errorf("%w: refusing to replace unowned extension %s", model.ErrConflict, path)
+		}
+		projectJSON, _ := json.Marshal(root)
+		executableJSON, _ := json.Marshal(executable)
+		template := ompSource
+		if harness == "pi" {
+			template = piSource
+		}
+		source := bytes.Replace(template, []byte(`const attachedProject = ""; // atel-project`), []byte("const attachedProject = "+string(projectJSON)+"; // atel-project"), 1)
+		source = bytes.Replace(source, []byte(`const attachedExecutable = "atel"; // atel-executable`), []byte("const attachedExecutable = "+string(executableJSON)+"; // atel-executable"), 1)
+		if !bytes.Equal(existing, source) {
+			if err := replaceFile(path, source); err != nil {
+				return "", err
+			}
+		}
+		return path, nil
+	case "codex":
+		if err := ensureLocalDir(root, ".codex"); err != nil {
+			return "", err
+		}
+		path := filepath.Join(root, ".codex", "hooks.json")
+		existing, err := readLocal(path)
+		if err != nil {
+			return "", err
+		}
+		settings, hooks, err := decodeHooks(existing)
+		if err != nil {
+			return "", fmt.Errorf("%s: %w", path, err)
+		}
+		// Create the pending receipt before invoking the recorder: a missing
+		// executable or a hook killed at its deadline must remain incomplete.
+		command := hookMarker + `pending=
+if [ -n "${ATEL_CAPTURE_STATUS_DIR:-}" ]; then
+  pending=$(mktemp "${ATEL_CAPTURE_STATUS_DIR}/codex.XXXXXXXXXX") || exit 1
+fi
+` + shellQuote(executable) + " --project " + shellQuote(root) + ` hook codex
+status=$?
+if [ "$status" -eq 0 ] && [ -n "$pending" ]; then
+  rm -f -- "$pending" || exit 1
+fi
+exit "$status"`
+		for _, event := range codexEvents {
+			groups, err := cleanGroups(hooks[event])
+			if err != nil {
+				return "", fmt.Errorf("%s %s: %w", path, event, err)
+			}
+			timeout := 10
+			if event == "SessionEnd" || event == "Interrupt" {
+				timeout = 3
+			}
+			group, _ := json.Marshal(map[string]any{"hooks": []any{map[string]any{"type": "command", "command": command, "timeout": timeout}}})
+			groups = append(groups, group)
+			hooks[event], _ = json.Marshal(groups)
+		}
+		settings["hooks"], _ = json.Marshal(hooks)
+		result, err := json.MarshalIndent(settings, "", "  ")
+		if err != nil {
+			return "", err
+		}
+		result = append(result, '\n')
+		if !bytes.Equal(existing, result) {
+			if err := replaceFile(path, result); err != nil {
+				return "", err
+			}
+		}
+		return path, nil
+	default:
+		return "", fmt.Errorf("%w: unsupported harness %q", model.ErrInvalid, harness)
+	}
+}
+
+// InstallPiAuto configures the user's Pi, independent of any project.
+func InstallPiAuto(executable string) (string, error) {
+	dir := os.Getenv("PI_CODING_AGENT_DIR")
+	if dir == "" {
+		home, err := os.UserHomeDir()
+		if err != nil {
+			return "", err
+		}
+		dir = filepath.Join(home, ".pi", "agent")
+	}
+	if !filepath.IsAbs(dir) {
+		return "", fmt.Errorf("%w: Pi agent directory must be absolute", model.ErrInvalid)
+	}
+	if err := os.MkdirAll(dir, 0700); err != nil {
+		return "", err
+	}
+	if err := ensureLocalDir(dir, "extensions"); err != nil {
+		return "", err
+	}
+	path := filepath.Join(dir, "extensions", "atel-auto.ts")
+	data, err := readLocal(path)
+	if err != nil {
+		return "", err
+	}
+	const marker = "// atel-pi-auto=1\n"
+	if data != nil && !bytes.HasPrefix(data, []byte(marker)) {
+		return "", fmt.Errorf("%w: refusing to replace %s", model.ErrConflict, path)
+	}
+	bin, err := json.Marshal(executable)
+	if err != nil {
+		return "", err
+	}
+	source := append([]byte(marker), bytes.Replace(piSource, []byte(`const attachedExecutable = "atel";`), []byte("const attachedExecutable = "+string(bin)+";"), 1)...)
+	if !bytes.Equal(data, source) {
+		err = replaceFile(path, source)
+	}
+	return path, err
+}
+
+// Inspect reports on-disk declarations, not whether a host trusted or ran them.
+func Inspect(root, harness string) (map[string]any, error) {
+	root, err := filepath.Abs(root)
+	if err != nil {
+		return nil, err
+	}
+	result := map[string]any{"harness": harness, "configured": false, "trust": "not_checked", "runtime_verified": false}
+	switch harness {
+	case "omp", "pi":
+		dir := "." + harness
+		path := filepath.Join(root, dir, "extensions", "atel.ts")
+		if err := inspectLocalParents(root, dir, "extensions"); err != nil {
+			return nil, err
+		}
+		result["path"] = path
+		data, err := readLocal(path)
+		if err != nil {
+			return nil, err
+		}
+		result["configured"] = bytes.HasPrefix(data, []byte("// atel-adapter=1\n"))
+		result["discovery"] = "project cwd/" + dir + "/extensions; use explicit --extension for descendant launches"
+		if harness == "pi" {
+			result["trust_required"] = true
+		}
+	case "codex":
+		path := filepath.Join(root, ".codex", "hooks.json")
+		if err := inspectLocalParents(root, ".codex"); err != nil {
+			return nil, err
+		}
+		result["path"] = path
+		data, err := readLocal(path)
+		if err != nil {
+			return nil, err
+		}
+		_, hooks, err := decodeHooks(data)
+		if err != nil {
+			return nil, err
+		}
+		configured := []string{}
+		for _, event := range codexEvents {
+			var groups []json.RawMessage
+			if err := json.Unmarshal(hooks[event], &groups); len(hooks[event]) > 0 && err != nil {
+				return nil, err
+			}
+			found := false
+			for _, raw := range groups {
+				var group map[string]json.RawMessage
+				if err := json.Unmarshal(raw, &group); err != nil {
+					return nil, err
+				}
+				var handlers []map[string]json.RawMessage
+				if err := json.Unmarshal(group["hooks"], &handlers); err != nil {
+					return nil, err
+				}
+				for _, handler := range handlers {
+					if ownedHook(handler) {
+						found = true
+					}
+				}
+			}
+			if found {
+				configured = append(configured, event)
+			}
+		}
+		result["configured_events"] = configured
+		result["configured"] = len(configured) == len(codexEvents)
+		result["trust_required"] = true
+	default:
+		return nil, fmt.Errorf("%w: unsupported harness %q", model.ErrInvalid, harness)
+	}
+	return result, nil
+}
+
+func decodeHooks(data []byte) (map[string]json.RawMessage, map[string]json.RawMessage, error) {
+	settings := map[string]json.RawMessage{}
+	if len(data) > 0 {
+		if err := json.Unmarshal(data, &settings); err != nil {
+			return nil, nil, err
+		}
+		if settings == nil {
+			return nil, nil, fmt.Errorf("%w: hooks file must be an object", model.ErrInvalid)
+		}
+	}
+	hooks := map[string]json.RawMessage{}
+	if raw, ok := settings["hooks"]; ok {
+		if err := json.Unmarshal(raw, &hooks); err != nil {
+			return nil, nil, err
+		}
+		if hooks == nil {
+			return nil, nil, fmt.Errorf("%w: hooks must be an object", model.ErrInvalid)
+		}
+	}
+	return settings, hooks, nil
+}
+
+func ownedHook(handler map[string]json.RawMessage) bool {
+	return text(handler, "type") == "command" && strings.HasPrefix(text(handler, "command"), hookMarker)
+}
+
+// Remove only this adapter's handlers, preserving every other group and key.
+func cleanGroups(raw json.RawMessage) ([]json.RawMessage, error) {
+	groups := []json.RawMessage{}
+	if len(raw) == 0 {
+		return groups, nil
+	}
+	if err := json.Unmarshal(raw, &groups); err != nil {
+		return nil, err
+	}
+	if groups == nil {
+		return nil, fmt.Errorf("%w: hook groups must be an array", model.ErrInvalid)
+	}
+	kept := make([]json.RawMessage, 0, len(groups))
+	for _, entry := range groups {
+		var group map[string]json.RawMessage
+		if err := json.Unmarshal(entry, &group); err != nil {
+			return nil, err
+		}
+		if group == nil {
+			return nil, fmt.Errorf("%w: hook group must be an object", model.ErrInvalid)
+		}
+		var handlers []json.RawMessage
+		if err := json.Unmarshal(group["hooks"], &handlers); err != nil {
+			return nil, err
+		}
+		if handlers == nil {
+			return nil, fmt.Errorf("%w: group hooks must be an array", model.ErrInvalid)
+		}
+		filtered := make([]json.RawMessage, 0, len(handlers))
+		changed := false
+		for _, handlerRaw := range handlers {
+			var handler map[string]json.RawMessage
+			if err := json.Unmarshal(handlerRaw, &handler); err != nil {
+				return nil, err
+			}
+			if ownedHook(handler) {
+				changed = true
+				continue
+			}
+			filtered = append(filtered, handlerRaw)
+		}
+		if !changed {
+			kept = append(kept, entry)
+			continue
+		}
+		if len(filtered) == 0 {
+			continue
+		}
+		group["hooks"], _ = json.Marshal(filtered)
+		updated, err := json.Marshal(group)
+		if err != nil {
+			return nil, err
+		}
+		kept = append(kept, updated)
+	}
+	return kept, nil
+}
+
+func shellQuote(value string) string { return "'" + strings.ReplaceAll(value, "'", "'\"'\"'") + "'" }
+
+func projectRoot(root string) (string, error) {
+	absolute, err := filepath.Abs(root)
+	if err != nil {
+		return "", err
+	}
+	resolvedRoot, err := filepath.EvalSymlinks(absolute)
+	if err != nil {
+		return "", err
+	}
+	info, err := os.Stat(absolute)
+	if err != nil {
+		return "", err
+	}
+	if !info.IsDir() {
+		return "", fmt.Errorf("%w: project root is not a directory", model.ErrInvalid)
+	}
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return "", err
+	}
+	if resolved, err := filepath.EvalSymlinks(home); err == nil {
+		home = resolved
+	}
+	if resolvedRoot == home {
+		return "", fmt.Errorf("%w: refusing project attachment in user home", model.ErrInvalid)
+	}
+	return absolute, nil
+}
+
+func ensureLocalDir(root string, parts ...string) error {
+	path := root
+	for _, part := range parts {
+		path = filepath.Join(path, part)
+		info, err := os.Lstat(path)
+		if errors.Is(err, os.ErrNotExist) {
+			if err := os.Mkdir(path, 0700); err != nil {
+				return err
+			}
+			continue
+		}
+		if err != nil {
+			return err
+		}
+		if !info.IsDir() || info.Mode()&os.ModeSymlink != 0 {
+			return fmt.Errorf("%w: refusing nonlocal configuration directory %s", model.ErrInvalid, path)
+		}
+	}
+	return nil
+}
+
+func inspectLocalParents(root string, parts ...string) error {
+	path := root
+	for _, part := range parts {
+		path = filepath.Join(path, part)
+		info, err := os.Lstat(path)
+		if errors.Is(err, os.ErrNotExist) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		if !info.IsDir() || info.Mode()&os.ModeSymlink != 0 {
+			return fmt.Errorf("%w: refusing nonlocal configuration directory %s", model.ErrInvalid, path)
+		}
+	}
+	return nil
+}
+
+func readLocal(path string) ([]byte, error) {
+	info, err := os.Lstat(path)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	if !info.Mode().IsRegular() {
+		return nil, fmt.Errorf("%w: refusing nonregular configuration file %s", model.ErrInvalid, path)
+	}
+	return os.ReadFile(path)
+}
+
+func replaceFile(path string, data []byte) error {
+	file, err := os.CreateTemp(filepath.Dir(path), ".atel-*")
+	if err != nil {
+		return err
+	}
+	temporary := file.Name()
+	defer os.Remove(temporary)
+	if _, err := file.Write(data); err != nil {
+		file.Close()
+		return err
+	}
+	if err := file.Sync(); err != nil {
+		file.Close()
+		return err
+	}
+	if err := file.Close(); err != nil {
+		return err
+	}
+	return os.Rename(temporary, path)
+}

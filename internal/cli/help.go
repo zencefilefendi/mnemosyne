@@ -1,0 +1,104 @@
+package cli
+
+import (
+	_ "embed"
+	"io"
+)
+
+const helpText = `atel — project-local agent evidence in SQLite
+
+Usage: atel [--project DIR] [--json] COMMAND [OPTIONS]
+
+Commands:
+  init [--storage-only]        Set up project recording and the agent guide
+  attach pi|omp|codex          Configure project-local native capture adapters
+  attach --global pi           Enable ordinary Pi launches in initialized projects
+  run -- pi [ARGS...]          Launch Pi with prompts, tool data and model usage (ATEL_PI_TOOLS=0: metadata only)
+  run -- omp [ARGS...]         Launch an instrumented interactive/batch session
+  run -- codex [ARGS...]       Launch Codex with native hooks (trust required)
+  run -- codex exec --json ... Capture the native JSONL stream without adding hooks
+  ingest [OPTIONS]             Commit one original JSON event from stdin or a file
+  hook codex                   Internal hook receiver; stdout is always silent
+  sessions [OPTIONS]           List execution sessions, newest first
+  show SESSION_ID              Inspect one execution session
+  events [OPTIONS]             List original events in ingestion order
+  actions [OPTIONS]            Search correlated tool action inputs (bounded)
+  action [OPTIONS] ACTION_ID   Inspect action timing, evidence, and unknowns
+  cost [OPTIONS]               Estimate model cost with evidence coverage and pricing provenance
+  report [OPTIONS]             Report project cost and cost per accepted outcome
+  scope create|list|show        Save and inspect immutable analysis boundaries
+  summary [OPTIONS] SESSION_ID Summarize observed execution, actions, agents, and usage
+  timeline [OPTIONS]           Page metadata-only event stages at a stable watermark
+  doctor                       Check DB integrity and adapter configuration
+  backup NEW_FILE              Create a consistent, private SQLite snapshot
+  session end ID [EXIT_CODE]   Record an explicitly observed execution end
+  version                      Print build version without opening state
+  skill [analyst]              Print operator reference or explicitly invoked analyst skill
+
+Global flags precede COMMAND; command flags precede positional arguments.
+Use COMMAND --help for command options. Reads support global --json.
+
+Examples:
+  atel init
+  atel run -- omp
+  atel run -- codex exec --json "Inspect the repository"
+  atel --json sessions
+  atel --json events --session SESSION_ID --after 0 --limit 100
+  atel actions --search fastfetch
+  atel actions --command fastfetch
+  atel action --output --output-limit 4096 ACTION_ID
+  atel cost --session SESSION_ID --group-by model
+  atel report
+  atel report --outcomes results.json --items /findings --accepted-status confirmed --unit finding
+  atel scope create --through SEQUENCE assessment-name
+  atel report --scope assessment-name
+  atel skill analyst
+  atel backup /safe/location/evidence.sqlite
+
+Scope: --project > ATEL_PROJECT > nearest initialized ancestor of cwd.
+init initializes the selected directory itself. run does not change child cwd.
+Database: PROJECT/.atel/events.sqlite (local filesystem only).
+Captured payloads can contain secrets. Keep .atel out of version control.
+
+Exit codes: 0 success; 1 runtime/capture failure; 2 invalid input;
+4 not found; 5 conflict/precondition. run otherwise forwards the child exit code.
+No prompts, pager, terminal escapes, or background services.
+`
+
+var commandUsage = map[string]string{
+	"init":     "atel [--project DIR] [--json] init [--storage-only]\nCreate local storage, add .atel/ to .gitignore, install the project skill and configure Pi, omp and Codex found on PATH. Safe to repeat. Recordings can contain secrets. Review Codex hooks with /hooks.\n--storage-only creates the database without changing other files or disabling existing capture.\n",
+	"attach":   "atel [--project DIR] [--json] attach pi|omp|codex\natel [--json] attach --global pi\nWith --global pi, install per-user auto-discovery; no project required. Otherwise merge project-local integration files, preserving unrelated hooks. Codex hooks need /hooks trust.\n" + piCaptureNotice,
+	"run":      "atel [--project DIR] run -- pi|omp|codex [ARGS...]\nForward terminal streams and record an execution. Arguments after run --, including --help/-h, belong to the child. Codex exec --json uses native JSONL ingestion; other modes attach native hooks. A stream parse/write/stdout error does not disable subsequent recording; incomplete capture exits 1 after finalization. Child cwd is unchanged. Global --json is not supported here.\n" + piCaptureNotice,
+	"ingest":   "atel [--project DIR] [--json] ingest --harness NAME --session ID [--file PATH|-] [--source-session ID] [--cwd DIR] [--agent ID] [--parent-agent ID] [--source-event ID] [--type TYPE]\nCommit one JSON object. --file defaults to stdin. Session defaults to ATEL_SESSION_ID. Unknown harnesses use the object's type or explicit --type. Receipt means committed.\n",
+	"hook":     "atel [--project DIR] hook codex\nInternal receiver: original native hook JSON on stdin. No stdout, including with global --json. Failures are stderr + nonzero.\n",
+	"sessions": "atel [--project DIR] [--json] sessions [--limit N] [--before SESSION_ID]\nRead-only; descending start time and ID. Default 50, maximum 10000. Continue with the last returned ID as exclusive --before. An unknown cursor returns exit 4.\n",
+	"show":     "atel [--project DIR] [--json] show SESSION_ID\nRead-only execution metadata, including observed exit code or unknown. An absent end means unknown, not success or failure.\n",
+	"events":   "atel [--project DIR] [--json] events [--session ID] [--through SEQUENCE] [--after SEQUENCE] [--limit N]\nRead-only original events in ascending ingestion sequence. --through is positive and inclusive when supplied; omit for current state. Default100/max10000; --after is nonnegative/exclusive, continue with last sequence while preserving scope/bound. JSON includes original payload and may contain secrets; request narrowly. Ingestion order is not proof of causal order.\n",
+	"actions":  "atel [--project DIR] [--json] actions [--search TEXT] [--command EXACT_SHELL_COMMAND] [--session ID] [--agent ID] [--tool NAME] [--through SEQUENCE] [--after SEQUENCE] [--limit N]\nRead-only correlated native tool actions, ascending first-observed sequence. Default50/max10000; --after nonnegative/exclusive. Positive inclusive --through bounds source observations before correlation, effective-input/status selection, and pagination; omit for live state. Preserve bound and filters across pages. Search is literal case-insensitive selected effective input, not messages/context/output; command matches the full shell command exactly. Other filters exact/AND. Proposals/denials are not execution and result observed is not success. Receipt timestamps include capture overhead, source duration separate. No full payloads by default, but previews can contain sensitive input. Not a change feed: refresh bounded action detail or read events for later evidence.\n",
+	"action":   "atel [--project DIR] [--json] action [--through SEQUENCE] [--input] [--output] [--output-limit BYTES] ACTION_ID\nRead-only correlated tool evidence; ID is earliest contributing event ID. Positive inclusive --through excludes later starts/results/rewrites/output before correlation; omit for live state. --input adds effective/differing proposed input and source IDs. --output adds captured output; default8192/max1048576 bytes, output-limit requires output and must be positive. Unknown output differs from empty; partial/truncation explicit. Full inputs/outputs can contain secrets. Receipt intervals include capture overhead, source-reported runtime separate. Human output escapes terminal controls; JSON retains escaped source strings. Flags precede ACTION_ID.\n",
+	"cost":     "atel [--project DIR] [--json] cost --session ID [--group-by session|agent|model] [--basis standard|observed] [--pricing FILE] [--pricing-at RFC3339] [--through SEQUENCE] [--details]\nRead-only snapshot of one execution. Standard API-equivalent reference valuation is the default, not a verified bill: it intentionally selects default tier, maps openai-codex usage to OpenAI API pricing, and uses the catalog known-as-of timestamp unless --pricing-at is supplied. --basis observed instead selects exact captured provider/tier and recorder-receipt date; --pricing-at is then invalid. Context tiers are selected per response from uncached+cached+cache-write input, never project totals. Unknown rates, context, usage, cache-write TTLs, or conflicts stay explicit. --pricing authoritatively replaces the catalog. --through is positive and inclusive. --details includes usage and evidence references but never prompts/credentials. Exact money strings remain separated by currency. Producer-reported cost is not a bill or pricing authority.\n",
+	"report":   "atel [--project DIR] [--json] report [--scope NAME | --session ID ...] [--through SEQUENCE] [--pricing FILE] [--pricing-at RFC3339] [--outcomes FILE] [--items JSON_POINTER] [--id-field NAME] [--status-field NAME] [--accepted-status VALUE] [--unit NOUN] [--details]\nRead-only passive project report. --scope uses immutable execution selection, watermark, exact catalog/reference time, and frozen outcome metadata; selection/pricing/outcome overrides are rejected (unit display override allowed). Otherwise defaults to all project executions, or repeat --session for subset; --through positive/inclusive. Standard API-equivalent valuation is not actual subscription spend. Assumptions are separate from missing usage/charge gaps; requested-model reference valuation does not itself make known usage partial. Default text shows top5 execution costs per currency; --details adds full diagnostics/provenance/evidence and JSON retains exact totals/all groups. Optional --outcomes reads existing JSON root array or --items RFC6901 pointer; configurable id/status fields, accepted-status defaults accepted. Count distinct IDs, collapse identical rows, reject conflicts; no artifact means unknown, zero accepted means no average. --unit is display-only. Optional session_id/agent_id links share overlapping work once; out-of-scope links fail. Average includes failed/shared research, not individual causal cost. Exact numerator/denominator retained, quotient display rounded8 decimals. No model calls, writes, inference, network, or raw finding bodies. See README.\n",
+	"summary":  "atel [--project DIR] [--json] summary [--through SEQUENCE] [--pricing FILE] [--previews] SESSION_ID\nRead-only full execution snapshot with observed receipt range, actual process evidence or explicit unknowns, action/agent counts, diagnostic observations, and reconciled Standard API-equivalent usage. Positive inclusive --through fixes evidence before correlation; no event-list truncation. Projection version2 exposes observations, not findings: diagnostics never count as accepted outcomes. Missing evidence is not success/running; manual session-end metadata is only in show, not historical process proof. Each observation has up to5 evidence references plus drill-down selectors. No message bodies/inputs/outputs/previews by default; previews explicitly add bounded stage-local action inputs and can expose secrets. JSON omits internal full timeline/usage records. Source strings escaped in human text. --pricing replaces catalog. Flags precede SESSION_ID; retain bound/reference metadata for analyst reads.\n",
+	"timeline": "atel [--project DIR] [--json] timeline --session ID [--through SEQUENCE] [--after SEQUENCE] [--limit N] [--agent ID] [--previews]\nRead-only event-stage metadata in ascending recorder sequence, not proof of causal order. --through is positive and inclusive; --after is nonnegative and exclusive. Default limit 50, maximum 10000. Exact --agent filtering is applied before pagination. JSON includes projection_version, session_id, through_sequence, entries, has_more, and next_after. Continue with next_after as --after and retain through_sequence as --through plus all filters for a stable snapshot. Each stage links evidence and action identity; later results are not attached to earlier proposals or starts. No prompts, inputs, outputs, or previews by default; --previews adds bounded stage-local action previews only. Missing evidence remains unknown and result observed does not imply success. Human output escapes source fields. All flags precede positional arguments; none are accepted.\n",
+	"doctor":   "atel [--project DIR] [--json] doctor\nRead-only integrity/schema check and adapter configuration. Reports observed event counts, not capture completeness or hook trust.\n",
+	"backup":   "atel [--project DIR] [--json] backup NEW_FILE\nConsistent private SQLite snapshot, including committed WAL data; refuses existing destinations.\n",
+	"session":  "atel [--project DIR] [--json] session end SESSION_ID [EXIT_CODE]\nWrite an observed execution end. Without EXIT_CODE the process outcome remains unspecified.\n",
+	"version":  "atel [--json] version\nNo database, credentials, network, or migrations.\n",
+	"skill":    "atel skill [analyst]\nPrint the operator reference, or the separate explicitly invoked atel-analyst skill. No state, network, capture, auto-installation, or agent launch. The analyst uses frozen scope/report/summary/timeline evidence; capture never depends on it.\n",
+	"scope":    "atel [--project DIR] [--json] scope create [--session ID ...] [--through SEQUENCE] [--pricing FILE] [--pricing-at RFC3339] [--outcomes FILE] [--items JSON_POINTER] [--id-field NAME] [--status-field NAME] [--accepted-status VALUE] [--unit NOUN] NAME\natel [--project DIR] [--json] scope list [--after NAME] [--limit N]\natel [--project DIR] [--json] scope show NAME\ncreate explicitly writes a new private immutable manifest in .atel/scopes; it never overwrites names, edits raw capture, or instructs the research model. Freeze execution IDs, inclusive watermark, accounting version, exact pricing document/hash/reference time, and an optional normalized outcome inventory/source hash. Create before analyst work to exclude its subsequent events and cost. No arguments after NAME; flags precede it. list/show are read-only and never initialize. list defaults50/max10000 with exclusive lexical --after. report --scope NAME uses the manifest unchanged even after new events/artifact/rate-file changes; selection/pricing/outcome overrides are rejected. Empty scopes remain empty. Names are1..128 ASCII alphanumeric/dot/underscore/hyphen beginning alphanumeric. Other-project/accounting-version mismatches and existing names return5; missing scope/project returns4; invalid input returns2. This is reproducible selection, not tamperproof evidence.\n",
+}
+
+func (a *App) commandHelp(command string) error {
+	text, ok := commandUsage[command]
+	if !ok {
+		return usage("unknown command %q", command)
+	}
+	_, err := io.WriteString(a.out, text)
+	return err
+}
+
+//go:embed SKILL.md
+var skillText string
+
+//go:embed skills/atel-analyst/SKILL.md
+var analystSkillText string

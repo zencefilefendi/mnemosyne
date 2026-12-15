@@ -1,0 +1,21 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="-62 -9 388 92" width="388" height="92" role="img" aria-label="atel">
+  <style>
+    .name { fill: #357acc }
+    .shell { stroke: #788298 }
+  </style>
+  <defs>
+    <path id="t" d="M65 6h14v14h15v12H79v21q0 7 8 7h7v12H83Q65 72 65 54V32h-7V20h7Z"/>
+    <path id="e" fill-rule="evenodd" d="M152 51h-38c3 13 19 14 24 6h14c-6 25-52 22-52-11 0-36 55-37 52 5ZM114 41h24c-2-14-22-14-24 0Z"/>
+    <path id="l" d="M159 0h14v72h-14Z"/>
+  </defs>
+  <g class="name">
+    <path fill-rule="evenodd" d="M40 20h13v52H40v-6C27 81 0 72 0 46s27-35 40-20ZM27 32a14 14 0 1 0 .01 0Z"/>
+    <use href="#t"/><use href="#e"/><use href="#l"/>
+  </g>
+  <g class="shell" fill="none" stroke-width="1.45">
+    <path d="M-8 36h-13q-1-7-10-6c-10 0-11 7-1 9l12 3c21 5 15 31-10 31q-22 0-23-18h13q1 8 11 7c11 0 12-7 2-9l-12-3c-20-5-15-31 9-31q20 0 22 17Z"/>
+    <use href="#l" x="22"/>
+    <path d="M203 0h14v13h-14ZM203 20h14v52h-14Z"/>
+    <use href="#t" x="164"/><use href="#e" x="164"/>
+  </g>
+</svg>

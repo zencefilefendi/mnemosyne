@@ -1,0 +1,13 @@
+/bin/
+.atel/
+.telemetry/
+.pi/extensions/atel.ts
+.codex/hooks.json
+*.sqlite
+*.sqlite-*
+.env
+.env.*
+!.env.example
+.omp/
+/dist/
+.DS_Store

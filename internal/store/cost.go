@@ -1,0 +1,597 @@
+package store
+
+import (
+	"context"
+	"database/sql"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"math/big"
+	"slices"
+	"sort"
+	"strconv"
+	"strings"
+
+	"github.com/grahamhelton/atel/internal/cost"
+	"github.com/grahamhelton/atel/internal/model"
+)
+
+// costProjection is an allowlist: prompts, request headers, message content and
+// terminal output never cross the database boundary. Even malformed metadata is
+// represented by its JSON type, not by copying the unexpected value into Go.
+func costProjection(scope string) string {
+	fields := []string{}
+	text := func(name, path string) {
+		fields = append(fields, "'"+name+"',CASE WHEN json_type(body,'"+path+"') = 'text' AND length(json_extract(body,'"+path+"')) <= 512 THEN json_extract(body,'"+path+"') ELSE '' END")
+	}
+	number := func(name, path string) {
+		fields = append(fields, "'"+name+"',CASE WHEN json_type(body,'"+path+"') IN ('integer','real') AND length(body -> '"+path+"') <= 128 THEN substr(body -> '"+path+"',1,128) END", "'"+name+"_type',coalesce(json_type(body,'"+path+"'),'missing')")
+	}
+	text("role", "$.message.role")
+	text("provider", "$.message.provider")
+	text("requested_model", "$.message.model")
+	text("upstream_model", "$.message.upstreamModel")
+	text("response_model", "$.message.responseModel")
+	text("tier", "$.message.serviceTier")
+	text("response_id", "$.message.responseId")
+	text("stop", "$.message.stopReason")
+	text("request_model", "$.payload.model")
+	text("native_model", "$.model")
+	text("native_provider", "$.provider")
+	text("native_tier", "$.service_tier")
+	for _, field := range []string{"input", "cacheRead", "cacheWrite", "output", "reasoningTokens", "reasoning", "totalTokens"} {
+		number(field, "$.message.usage."+field)
+	}
+	for _, field := range []string{"input_tokens", "cached_input_tokens", "output_tokens"} {
+		number(field, "$.usage."+field)
+	}
+	for _, field := range []string{"orchestration", "server", "credits", "cttl", "premiumRequests"} {
+		present := "json_type(body,'$.message.usage." + field + "') IS NOT NULL"
+		if field == "premiumRequests" {
+			// OMP initializes this count to zero even for ordinary API calls.
+			present += " AND NOT (json_type(body,'$.message.usage.premiumRequests') = 'integer' AND json_extract(body,'$.message.usage.premiumRequests') = 0)"
+		}
+		fields = append(fields, "'"+field+"',"+present)
+	}
+	fields = append(fields,
+		"'usage_type',coalesce(json_type(body,'$.message.usage'),'missing')",
+		"'native_usage_type',coalesce(json_type(body,'$.usage'),'missing')",
+		`'unknown_usage',EXISTS (SELECT 1 FROM json_each(body,'$.message.usage') WHERE key NOT IN ('input','output','cacheRead','cacheWrite','reasoningTokens','totalTokens','contextTokens','premiumRequests','orchestration','server','credits','cttl','cost')
+ AND NOT (harness = 'pi' AND (key = 'reasoning' OR (key IN ('imageOutput','cacheWrite1h') AND type = 'integer' AND value = 0))))`,
+		`'unknown_native_usage',EXISTS (SELECT 1 FROM json_each(body,'$.usage') WHERE key NOT IN ('input_tokens','cached_input_tokens','output_tokens'))`,
+		"'reported_type',coalesce(json_type(body,'$.message.usage.cost'),'missing')",
+		// Retain only numeric costs and Pi's explicit provider-billing flag.
+		`'reported_cost',CASE WHEN json_type(body,'$.message.usage.cost') = 'object'
+ AND length(body -> '$.message.usage.cost') <= 4096
+ AND NOT EXISTS (SELECT 1 FROM json_each(body,'$.message.usage.cost')
+ WHERE NOT ((key IN ('input','output','cacheRead','cacheWrite','total') AND type IN ('integer','real'))
+ OR (harness = 'pi' AND key = 'totalFromProvider' AND type IN ('true','false'))))
+ THEN substr(body -> '$.message.usage.cost',1,4096) ELSE '' END`)
+	return `WITH native AS (
+ SELECT sequence,id,received_at,session_id,harness,source_session_id,source_timestamp,
+ agent_id,parent_agent_id,turn_id,type,
+ ` + projectionBodySQL + ` AS body,
+ sum(CASE WHEN type = 'turn.started' THEN 1 ELSE 0 END) OVER (
+ PARTITION BY session_id,harness,source_session_id,agent_id ORDER BY sequence) AS generation,
+ min(sequence) OVER (PARTITION BY session_id,harness) AS first_sequence
+ FROM events WHERE sequence <= ?` + scope + `
+ ) SELECT sequence,id,received_at,session_id,harness,source_session_id,source_timestamp,
+ agent_id,parent_agent_id,turn_id,type,generation,CASE WHEN body IS NULL THEN NULL ELSE json_object(` + strings.Join(fields, ",") + `) END
+ FROM native WHERE body IS NULL OR
+ (harness = 'omp' AND ((type = 'message_end' AND coalesce(json_extract(body,'$.message.role'),'') NOT IN ('user','toolResult','developer'))
+ OR type IN ('before_provider_request','after_provider_response')
+ OR (type NOT IN ('message_start','message_update','turn_end','agent_end') AND (json_type(body,'$.usage') IS NOT NULL OR json_type(body,'$.message.usage') IS NOT NULL))
+ OR (type IN ('turn_end','agent_end') AND json_type(body,'$.usage') IS NOT NULL)))
+ OR (harness = 'codex' AND (type IN ('turn.started','turn.completed','turn.failed','turn.aborted') OR json_type(body,'$.hook_event_name') IS NOT NULL OR json_type(body,'$.usage') IS NOT NULL))
+ OR (harness = 'pi' AND type = 'message_end' AND json_extract(body,'$.message.role') = 'assistant')
+ OR (harness NOT IN ('omp','codex','pi') AND (sequence = first_sequence OR json_type(body,'$.usage') IS NOT NULL OR json_type(body,'$.message.usage') IS NOT NULL))
+ ORDER BY sequence`
+}
+
+type costObservation struct {
+	model.Evidence
+	session, harness, source, agent, parent, turn string
+	generation                                    int64
+	fields                                        map[string]json.RawMessage
+}
+
+func (o costObservation) text(key string) string {
+	var value string
+	_ = json.Unmarshal(o.fields[key], &value)
+	return value
+}
+
+func (o costObservation) present(key string) bool {
+	return string(o.fields[key]) == "1" || string(o.fields[key]) == "true"
+}
+
+func costIssue(r *cost.Record, issue string) {
+	for _, existing := range r.Issues {
+		if existing == issue {
+			return
+		}
+	}
+	r.Issues = append(r.Issues, issue)
+}
+
+func (o costObservation) counter(r *cost.Record, field, category string, required bool) *int64 {
+	typ := o.text(field + "_type")
+	if typ == "missing" || typ == "null" {
+		if required {
+			costIssue(r, "missing_"+category)
+		}
+		return nil
+	}
+	var raw string
+	_ = json.Unmarshal(o.fields[field], &raw)
+	value, err := strconv.ParseInt(raw, 10, 64)
+	if (typ != "integer" && typ != "real") || err != nil || value < 0 {
+		costIssue(r, "invalid_"+category)
+		r.State = "invalid"
+		return nil
+	}
+	return &value
+}
+
+func costKey(parts ...any) string {
+	value, _ := json.Marshal(parts)
+	return string(value)
+}
+
+func (o costObservation) record() cost.Record {
+	r := cost.Record{ID: o.ID, SessionID: o.session, Harness: o.harness, SourceSessionID: o.source,
+		AgentID: o.agent, ParentAgentID: o.parent, ObservedAt: o.ReceivedAt, Scope: "request_observation",
+		State: "unresolved", Identity: "observation", Issues: []string{}, Evidence: []model.Evidence{o.Evidence}}
+	if (o.harness == "omp" || o.harness == "pi") && o.Type == "message_end" {
+		r.Scope, r.State = "response", "completed"
+		servedModel, reasoning := "upstream_model", "reasoningTokens"
+		if o.harness == "pi" {
+			servedModel, reasoning = "response_model", "reasoning"
+		}
+		r.Provider, r.RequestedModel, r.Model = o.text("provider"), o.text("requested_model"), o.text(servedModel)
+		if r.Provider == "cursor" {
+			// Cursor's server-side tool loop can aggregate several model calls.
+			r.Scope = "turn"
+			costIssue(&r, "aggregate_turn_usage_not_requests")
+		}
+		if r.Model == "" {
+			r.Model = r.RequestedModel
+			costIssue(&r, "served_model_unconfirmed")
+		}
+		r.ServiceTier, r.ResponseID = o.text("tier"), o.text("response_id")
+		if r.ResponseID != "" && r.Provider != "" {
+			r.Identity = "stable"
+		} else {
+			costIssue(&r, "uncertain_response_identity")
+		}
+		if r.Provider == "" {
+			costIssue(&r, "missing_provider")
+		}
+		if r.Model == "" {
+			costIssue(&r, "missing_model")
+		}
+		if r.ServiceTier == "" {
+			costIssue(&r, "missing_service_tier")
+		}
+		switch o.text("stop") {
+		case "error":
+			r.State = "failed"
+		case "aborted":
+			r.State = "interrupted"
+		}
+		if o.text("role") != "assistant" {
+			r.State = "invalid"
+			costIssue(&r, "invalid_assistant_role")
+		}
+		if o.text("usage_type") != "object" {
+			costIssue(&r, "missing_usage")
+			if o.text("usage_type") != "missing" && o.text("usage_type") != "null" {
+				r.State = "invalid"
+				costIssue(&r, "invalid_usage")
+			}
+			return r
+		}
+		if o.present("unknown_usage") {
+			costIssue(&r, "unsupported_usage_fields")
+		}
+		costIssue(&r, "producer_normalized_usage")
+		r.Usage = &cost.Tokens{Input: o.counter(&r, "input", "input", true), CacheRead: o.counter(&r, "cacheRead", "cache_read", true),
+			CacheWrite: o.counter(&r, "cacheWrite", "cache_write", true), Output: o.counter(&r, "output", "output", true),
+			Reasoning: o.counter(&r, reasoning, "reasoning", false)}
+		if r.Usage.Input != nil && r.Usage.CacheRead != nil && r.Usage.CacheWrite != nil && r.Usage.Output != nil &&
+			*r.Usage.Input == 0 && *r.Usage.CacheRead == 0 && *r.Usage.CacheWrite == 0 && *r.Usage.Output == 0 {
+			// Streaming reducers initialize these buckets to zero and do not
+			// persist whether a provider usage envelope ever replaced them.
+			costIssue(&r, "usage_authority_unconfirmed")
+		}
+		if r.Usage.Reasoning != nil && r.Usage.Output != nil && *r.Usage.Reasoning > *r.Usage.Output {
+			r.State = "invalid"
+			costIssue(&r, "reasoning_exceeds_output")
+		}
+		for _, extra := range []struct{ field, issue string }{
+			{"orchestration", "unsupported_orchestration"}, {"server", "unsupported_server_usage"},
+			{"credits", "unsupported_credits"}, {"cttl", "unsupported_cache_ttl"},
+			{"premiumRequests", "unsupported_premium_requests"},
+		} {
+			if o.present(extra.field) {
+				costIssue(&r, extra.issue)
+			}
+		}
+		total := o.counter(&r, "totalTokens", "total_tokens", false)
+		if total != nil && !o.present("orchestration") && r.Usage.Input != nil && r.Usage.Output != nil && r.Usage.CacheRead != nil && r.Usage.CacheWrite != nil {
+			remaining := *total
+			for _, value := range []*int64{r.Usage.Input, r.Usage.Output, r.Usage.CacheRead, r.Usage.CacheWrite} {
+				if *value > remaining {
+					remaining = -1
+					break
+				}
+				remaining -= *value
+			}
+			if remaining != 0 {
+				r.State = "invalid"
+				costIssue(&r, "inconsistent_total_tokens")
+			}
+		}
+		r.ReportedCost = o.text("reported_cost")
+		if r.ReportedCost != "" {
+			costIssue(&r, "reported_cost_currency_unknown")
+		} else if o.text("reported_type") != "missing" {
+			costIssue(&r, "invalid_reported_cost")
+		}
+		return r
+	}
+	if o.harness == "codex" && (o.Type == "turn.completed" || o.Type == "turn.failed" || o.Type == "turn.aborted") {
+		r.Scope, r.State, r.Provider = "turn", "completed", o.text("native_provider")
+		r.Model, r.ServiceTier = o.text("native_model"), o.text("native_tier")
+		if o.Type == "turn.failed" {
+			r.State = "failed"
+		}
+		if o.Type == "turn.aborted" {
+			r.State = "interrupted"
+		}
+		if o.generation > 0 || o.turn != "" {
+			r.Identity = "stable"
+		} else {
+			costIssue(&r, "uncertain_turn_identity")
+		}
+		costIssue(&r, "aggregate_turn_usage_not_requests")
+		if r.Provider == "" {
+			costIssue(&r, "missing_provider")
+		}
+		if o.present("unknown_native_usage") {
+			costIssue(&r, "unsupported_usage_fields")
+		}
+		if r.Model == "" {
+			costIssue(&r, "missing_model")
+		}
+		if r.ServiceTier == "" {
+			costIssue(&r, "missing_service_tier")
+		}
+		if o.text("native_usage_type") != "object" {
+			costIssue(&r, "missing_usage")
+			if o.text("native_usage_type") != "missing" && o.text("native_usage_type") != "null" {
+				r.State = "invalid"
+				costIssue(&r, "invalid_usage")
+			}
+			return r
+		}
+		input := o.counter(&r, "input_tokens", "input", true)
+		cached := o.counter(&r, "cached_input_tokens", "cache_read", true)
+		r.Usage = &cost.Tokens{CacheRead: cached, Output: o.counter(&r, "output_tokens", "output", true)}
+		if input != nil && cached != nil {
+			if *cached > *input {
+				r.State = "invalid"
+				costIssue(&r, "cache_read_exceeds_input")
+			} else {
+				value := *input - *cached
+				r.Usage.Input = &value
+			}
+		}
+		// This native schema has no cache-creation category. Unlike a missing
+		// counter on an OMP usage object, its absence is defined by the schema.
+		zero := int64(0)
+		r.Usage.CacheWrite = &zero
+		return r
+	}
+	if o.harness == "omp" && (o.Type == "before_provider_request" || o.Type == "after_provider_response") {
+		r.RequestedModel = o.text("request_model")
+		costIssue(&r, "unresolved_request_observation")
+		costIssue(&r, "shared_request_response_identity_not_captured")
+		costIssue(&r, "request_observation_not_usage")
+		return r
+	}
+	costIssue(&r, "unsupported_accounting_surface")
+	if o.harness == "codex" {
+		costIssue(&r, "codex_hook_usage_unsupported")
+	}
+	if o.harness != "omp" && o.harness != "codex" && o.harness != "pi" {
+		costIssue(&r, "unsupported_harness")
+	}
+	return r
+}
+
+// mergeCostRecord combines only observations carrying the same proven response
+// or turn identity. Missing fields are not zero and are not contradictions.
+func mergeCostRecord(dst *cost.Record, src cost.Record) {
+	for _, evidence := range src.Evidence {
+		// The turn start anchors every completion, but is evidence only once.
+		if len(dst.Evidence) > 0 && evidence.ID == dst.Evidence[0].ID {
+			continue
+		}
+		dst.Evidence = append(dst.Evidence, evidence)
+	}
+	conflict := func(issue string) { costIssue(dst, issue); dst.State = "conflict" }
+	dstProvisional := slices.Contains(dst.Issues, "served_model_unconfirmed")
+	srcProvisional := slices.Contains(src.Issues, "served_model_unconfirmed")
+	servedConfirmed := (!dstProvisional && dst.Model != "") || (!srcProvisional && src.Model != "")
+	if dstProvisional && !srcProvisional && src.Model != "" {
+		dst.Model = src.Model
+	} else if !dstProvisional && srcProvisional && dst.Model != "" {
+		src.Model = dst.Model
+	}
+	for _, pair := range []struct {
+		name string
+		dst  *string
+		src  string
+	}{
+		{"model", &dst.Model, src.Model}, {"requested_model", &dst.RequestedModel, src.RequestedModel},
+		{"service_tier", &dst.ServiceTier, src.ServiceTier},
+	} {
+		if *pair.dst != "" && pair.src != "" && *pair.dst != pair.src {
+			conflict("conflicting_" + pair.name)
+		} else if *pair.dst == "" {
+			*pair.dst = pair.src
+		}
+	}
+	if dst.ReportedCost == "" {
+		dst.ReportedCost = src.ReportedCost
+	}
+	if dst.Usage == nil {
+		dst.Usage = src.Usage
+	} else if src.Usage != nil {
+		for _, pair := range []struct {
+			name string
+			dst  **int64
+			src  *int64
+		}{
+			{"input", &dst.Usage.Input, src.Usage.Input}, {"cache_read", &dst.Usage.CacheRead, src.Usage.CacheRead},
+			{"cache_write", &dst.Usage.CacheWrite, src.Usage.CacheWrite}, {"output", &dst.Usage.Output, src.Usage.Output},
+			{"reasoning", &dst.Usage.Reasoning, src.Usage.Reasoning},
+		} {
+			if *pair.dst != nil && pair.src != nil && **pair.dst != *pair.src {
+				conflict("conflicting_" + pair.name)
+			} else if *pair.dst == nil {
+				*pair.dst = pair.src
+			}
+		}
+	}
+	for _, issue := range src.Issues {
+		costIssue(dst, issue)
+	}
+	if src.State == "invalid" && dst.State != "conflict" {
+		dst.State = "invalid"
+	}
+	dst.Issues = slices.DeleteFunc(dst.Issues, func(issue string) bool {
+		switch issue {
+		case "served_model_unconfirmed":
+			return servedConfirmed
+		case "missing_usage":
+			return dst.Usage != nil
+		case "missing_model":
+			return dst.Model != ""
+		case "missing_service_tier":
+			return dst.ServiceTier != ""
+		case "missing_input":
+			return dst.Usage != nil && dst.Usage.Input != nil
+		case "missing_cache_read":
+			return dst.Usage != nil && dst.Usage.CacheRead != nil
+		case "missing_cache_write":
+			return dst.Usage != nil && dst.Usage.CacheWrite != nil
+		case "missing_output":
+			return dst.Usage != nil && dst.Usage.Output != nil
+		}
+		return false
+	})
+}
+
+// Cost object ordering and number spelling are not accounting contradictions.
+// Compare overlapping observed fields; absent fields remain unknown. Retain the
+// original object rather than manufacturing a merged producer observation.
+func mergeReportedCost(left map[string]json.RawMessage, observed string) bool {
+	var right map[string]json.RawMessage
+	if json.Unmarshal([]byte(observed), &right) != nil {
+		return true
+	}
+	for key, y := range right {
+		x, present := left[key]
+		if !present {
+			left[key] = y
+			continue
+		}
+		if string(x) == string(y) {
+			continue
+		}
+		parse := func(raw json.RawMessage) (*big.Rat, bool) {
+			// Bound exponent work, not numeric precision, before SetString.
+			if i := strings.IndexAny(string(raw), "eE"); i >= 0 {
+				e, err := strconv.ParseInt(string(raw[i+1:]), 10, 32)
+				if err != nil || e < -4096 || e > 4096 {
+					return nil, false
+				}
+			}
+			return new(big.Rat).SetString(string(raw))
+		}
+		p, ok := parse(x)
+		q, valid := parse(y)
+		if !ok || !valid || p.Cmp(q) != 0 {
+			return true
+		}
+	}
+	return false
+}
+
+// CostSnapshot reads the execution scope, global watermark, and projected
+// observations in one SQLite snapshot, without a display/page-size limit.
+func (s *Store) CostSnapshot(ctx context.Context, q cost.Selection) (cost.Snapshot, error) {
+	if q.ThroughSequence < 0 {
+		return cost.Snapshot{}, fmt.Errorf("cost snapshot sequence must not be negative: %w", model.ErrInvalid)
+	}
+	tx, err := s.db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
+	if err != nil {
+		return cost.Snapshot{}, fmt.Errorf("begin cost snapshot: %w", err)
+	}
+	defer tx.Rollback()
+	snapshot, err := costSnapshotTx(ctx, tx, q)
+	if err != nil {
+		return cost.Snapshot{}, err
+	}
+	if err := tx.Commit(); err != nil {
+		return cost.Snapshot{}, fmt.Errorf("finish cost snapshot: %w", err)
+	}
+	return snapshot, nil
+}
+
+// costSnapshotTx keeps usage reconciliation inside the caller's read snapshot.
+func costSnapshotTx(ctx context.Context, tx *sql.Tx, q cost.Selection) (cost.Snapshot, error) {
+	selected := make(map[string]bool, len(q.SessionIDs))
+	sessionIDs := make([]string, 0, len(q.SessionIDs))
+	for _, id := range q.SessionIDs {
+		if strings.TrimSpace(id) == "" {
+			return cost.Snapshot{}, fmt.Errorf("empty execution selection: %w", model.ErrInvalid)
+		}
+		if selected[id] {
+			continue
+		}
+		selected[id] = true
+		var exists int
+		err := tx.QueryRowContext(ctx, "SELECT 1 FROM sessions WHERE id = ?", id).Scan(&exists)
+		if errors.Is(err, sql.ErrNoRows) {
+			return cost.Snapshot{}, fmt.Errorf("cost execution: %w", model.ErrNotFound)
+		}
+		if err != nil {
+			return cost.Snapshot{}, fmt.Errorf("read cost execution: %w", err)
+		}
+		sessionIDs = append(sessionIDs, id)
+	}
+	var through int64
+	watermark := "SELECT coalesce(max(sequence),0) FROM events"
+	var watermarkArgs []any
+	if q.ThroughSequence > 0 {
+		watermark += " WHERE sequence <= ?"
+		watermarkArgs = append(watermarkArgs, q.ThroughSequence)
+	}
+	if err := tx.QueryRowContext(ctx, watermark, watermarkArgs...).Scan(&through); err != nil {
+		return cost.Snapshot{}, fmt.Errorf("read cost watermark: %w", err)
+	}
+	scope := ""
+	args := []any{through}
+	if len(sessionIDs) > 0 {
+		scope = " AND session_id IN (" + strings.TrimSuffix(strings.Repeat("?,", len(sessionIDs)), ",") + ")"
+		for _, id := range sessionIDs {
+			args = append(args, id)
+		}
+	} else {
+		executions, err := tx.QueryContext(ctx, "SELECT DISTINCT session_id FROM events WHERE sequence <= ? ORDER BY session_id", through)
+		if err != nil {
+			return cost.Snapshot{}, fmt.Errorf("read cost scope: %w", err)
+		}
+		for executions.Next() {
+			var id string
+			if err := executions.Scan(&id); err != nil {
+				executions.Close()
+				return cost.Snapshot{}, fmt.Errorf("read cost scope: %w", err)
+			}
+			sessionIDs = append(sessionIDs, id)
+		}
+		if err := executions.Err(); err != nil {
+			executions.Close()
+			return cost.Snapshot{}, fmt.Errorf("finish cost scope: %w", err)
+		}
+		if err := executions.Close(); err != nil {
+			return cost.Snapshot{}, fmt.Errorf("close cost scope: %w", err)
+		}
+	}
+	sort.Strings(sessionIDs)
+	rows, err := tx.QueryContext(ctx, costProjection(scope), args...)
+	if err != nil {
+		return cost.Snapshot{}, fmt.Errorf("project cost observations: %w", err)
+	}
+	defer rows.Close()
+	records := make([]cost.Record, 0)
+	identities := map[string]int{}
+	totals := map[string]string{}
+	reported := map[string]map[string]json.RawMessage{}
+	starts := map[string]model.Evidence{}
+	for rows.Next() {
+		var o costObservation
+		var projected sql.NullString
+		if err := rows.Scan(&o.Sequence, &o.ID, &o.ReceivedAt, &o.session, &o.harness, &o.source, &o.SourceTimestamp, &o.agent, &o.parent, &o.turn, &o.Type, &o.generation, &projected); err != nil {
+			return cost.Snapshot{}, fmt.Errorf("read cost observation: %w", err)
+		}
+		if !projected.Valid {
+			records = append(records, cost.Record{ID: o.ID, SessionID: o.session, Harness: o.harness,
+				SourceSessionID: o.source, AgentID: o.agent, ParentAgentID: o.parent, ObservedAt: o.ReceivedAt,
+				Scope: "raw_only", State: "invalid", Identity: "observation",
+				Issues: []string{"unprojectable_payload"}, Evidence: []model.Evidence{o.Evidence}})
+			continue
+		}
+		if err := json.Unmarshal([]byte(projected.String), &o.fields); err != nil {
+			return cost.Snapshot{}, fmt.Errorf("decode projected cost metadata: %w", err)
+		}
+		turnKey := costKey(o.session, o.harness, o.source, o.agent, o.generation, o.turn)
+		if o.Type == "turn.started" {
+			starts[costKey(o.session, o.harness, o.source, o.agent, o.generation, "")] = o.Evidence
+			continue
+		}
+		r := o.record()
+		key := costKey(o.session, o.harness, o.source, o.agent, r.Provider, r.ResponseID)
+		if r.Scope == "turn" && o.harness == "codex" {
+			// A turn.started generation is authoritative even when completions omit
+			// turn_id; never match a native turn to provider requests by adjacency.
+			if o.generation > 0 {
+				turnKey = costKey(o.session, o.harness, o.source, o.agent, o.generation, "")
+			}
+			key = turnKey
+			if start, ok := starts[turnKey]; ok {
+				r.ID = start.ID
+				r.Evidence = append([]model.Evidence{start}, r.Evidence...)
+			}
+		}
+		if index, ok := identities[key]; ok && r.Identity == "stable" {
+			mergeCostRecord(&records[index], r)
+			if r.ReportedCost != "" {
+				if reported[key] == nil {
+					reported[key] = make(map[string]json.RawMessage)
+				}
+				if mergeReportedCost(reported[key], r.ReportedCost) {
+					records[index].State = "conflict"
+					costIssue(&records[index], "conflicting_reported_cost")
+				}
+			}
+			if total := o.text("totalTokens"); total != "" && totals[key] != "" && total != totals[key] {
+				records[index].State = "conflict"
+				costIssue(&records[index], "conflicting_total_tokens")
+			} else if total != "" {
+				totals[key] = total
+			}
+			continue
+		}
+		if r.Identity == "stable" {
+			identities[key] = len(records)
+			totals[key] = o.text("totalTokens")
+			if r.ReportedCost != "" {
+				reported[key] = make(map[string]json.RawMessage)
+				mergeReportedCost(reported[key], r.ReportedCost)
+			}
+		}
+		records = append(records, r)
+	}
+	if err := rows.Err(); err != nil {
+		return cost.Snapshot{}, fmt.Errorf("finish cost observations: %w", err)
+	}
+	if err := rows.Close(); err != nil {
+		return cost.Snapshot{}, fmt.Errorf("close cost observations: %w", err)
+	}
+	sort.SliceStable(records, func(i, j int) bool { return records[i].Evidence[0].Sequence < records[j].Evidence[0].Sequence })
+	return cost.Snapshot{Records: records, ThroughSequence: through, SessionIDs: sessionIDs}, nil
+}

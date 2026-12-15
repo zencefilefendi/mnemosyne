@@ -1,0 +1,267 @@
+// Exercise the installed TypeScript callbacks against the real recorder. The
+// small API double does not assert that a particular host version loads them.
+import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
+import { mkdtempSync, mkdirSync, readdirSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { after, test } from 'node:test';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+
+const root = mkdtempSync(join(tmpdir(), 'atel-runtime-'));
+after(() => rmSync(root, { recursive: true, force: true }));
+const bin = join(root, 'atel');
+execFileSync('go', ['build', '-o', bin, './cmd/atel'], { cwd: fileURLToPath(new URL('../../', import.meta.url)) });
+for (const key of Object.keys(process.env)) if (key.startsWith('ATEL_')) delete process.env[key];
+process.env.PI_CODING_AGENT_DIR = join(root, 'pi-agent');
+
+function fixture(name) {
+  const cwd = join(root, name);
+  mkdirSync(cwd);
+  const run = (...args) => execFileSync(bin, ['--project', cwd, ...args], { cwd, encoding: 'utf8' });
+  run('init', '--storage-only');
+  const events = () => JSON.parse(run('--json', 'events'));
+  const listeners = new Map(), commands = new Map(), entries = [];
+  let status;
+  const api = {
+    events: { on() {} },
+    on(type, fn) { assert(!listeners.has(type), `duplicate listener: ${type}`); listeners.set(type, fn); },
+    registerCommand(name, cmd) { commands.set(name, cmd); },
+    appendEntry(customType, data) { entries.push({ type: 'custom', customType, data }); },
+  };
+  const ctx = {
+    cwd, mode: 'tui', isProjectTrusted: () => true,
+    ui: { setStatus(_, value) { status = value; }, notify() {} },
+    sessionManager: { getSessionId: () => name, getEntries: () => entries },
+    agent: { id: 'child', parentId: 'parent' },
+  };
+  const emit = (type, data = {}) => listeners.get(type)({ type, ...data }, ctx);
+  return { cwd, run, events, api, ctx, emit, commands, entries, status: () => status };
+}
+
+async function load(path) { return (await import(pathToFileURL(path).href)).default; }
+
+test('Pi records arguments and final results by default and honors session opt-out', async () => {
+  const f = fixture('pi');
+  f.run('attach', 'pi');
+  const install = await load(join(f.cwd, '.pi/extensions/atel.ts'));
+  install(f.api);
+  install(f.api);
+  f.emit('session_start');
+  assert.match(f.status(), /REC/);
+  const call = { toolCallId: 'abc', toolName: 'bash', parentToolCallId: 'outer' };
+  const args = { command: 'pwd', timeout: 3 };
+  const result = { content: [{ type: 'text', text: 'demo output\n第二行' }], details: { exitCode: 1 } };
+  f.emit('tool_execution_start', { ...call, args, prompt: 'PRIVATE' });
+  f.emit('tool_execution_end', { ...call, result, durationMs: 12.5, isError: true, unrelated: 'PRIVATE' });
+  const toggle = action => f.commands.get('atel').handler(action, f.ctx);
+  await toggle('off');
+  assert.equal(f.status(), undefined);
+  f.emit('tool_execution_start', { ...call, args: { command: 'PRIVATE' } });
+  f.emit('tool_execution_end', { ...call, result: 'PRIVATE' });
+  f.emit('turn_start');
+  f.emit('session_shutdown');
+  f.emit('session_start');
+  assert.equal(f.events().length, 3);
+  f.ctx.sessionManager.getSessionId = () => 'other';
+  f.emit('session_start');
+  assert.match(f.status(), /REC/);
+  f.emit('session_shutdown');
+  f.ctx.sessionManager.getSessionId = () => 'pi';
+  f.emit('session_start');
+  await toggle('on');
+  f.emit('turn_start');
+  const events = f.events();
+  assert.deepEqual(events.map(e => e.type), ['session_start', 'tool_execution_start', 'tool_execution_end', 'session_start', 'session_shutdown', 'capture.resumed', 'turn_start']);
+  assert(!JSON.stringify(events).includes('PRIVATE'));
+  assert.notEqual(events[0].session_id, events[3].session_id, 'switching Pi conversations must not merge standalone recordings');
+  assert.equal(events[3].session_id, events[4].session_id);
+  assert.equal(events[0].payload.toolCapture, 'full');
+  assert.equal(events[1].payload.parentToolCallId, 'outer');
+  assert.deepEqual(events[1].payload.args, args);
+  assert.deepEqual(events[2].payload.result, result);
+  const [action] = JSON.parse(f.run('--json', 'actions', '--command', 'pwd'));
+  assert.equal(action.state, 'result_observed');
+  assert.equal(action.reported_duration_ms, 12.5);
+  assert.equal(action.tool_error, true);
+  assert(!JSON.stringify(action).includes('demo output'));
+  const detail = JSON.parse(f.run('--json', 'action', '--input', '--output', action.id));
+  assert.deepEqual(detail.input, args);
+  assert.equal(detail.output.format, 'text');
+  assert.equal(detail.output.text, result.content[0].text);
+  assert.equal(detail.output.event_id, events[2].id);
+  const bounded = JSON.parse(f.run('--json', 'action', '--output', '--output-limit', '10', action.id));
+  assert.equal(bounded.output.truncated, true);
+  assert(Buffer.byteLength(bounded.output.text) <= 10);
+});
+
+test('Pi keeps source conversations under the explicit launch ID', async () => {
+  const f = fixture('launch-pi');
+  f.run('attach', 'pi');
+  const install = await load(join(f.cwd, '.pi/extensions/atel.ts'));
+  process.env.ATEL_SESSION_ID = 'explicit';
+  try { install(f.api); } finally { delete process.env.ATEL_SESSION_ID; }
+  f.emit('session_start');
+  f.emit('session_shutdown');
+  f.ctx.sessionManager.getSessionId = () => 'switched';
+  f.emit('session_start');
+  assert.deepEqual(f.events().map(e => [e.session_id, e.source_session_id]), [
+    ['explicit', 'launch-pi'], ['explicit', 'launch-pi'], ['explicit', 'switched'],
+  ]);
+});
+
+test('Pi stores user text and reconciles assistant usage without recording replies or images', async () => {
+  const f = fixture('messages');
+  f.run('attach', 'pi');
+  const install = await load(join(f.cwd, '.pi/extensions/atel.ts'));
+  install(f.api);
+  f.emit('session_start');
+  const send = message => f.emit('message_end', { message });
+  send({ role: 'user', content: 'PROMPT one', timestamp: 100 });
+  send({ role: 'user', content: [
+    { type: 'text', text: 'PROMPT two', textSignature: 'EXCLUDED' },
+    { type: 'image', data: 'EXCLUDED' }, { type: 'text', text: 'line two' },
+  ] });
+  send({ role: 'user', content: [{ type: 'image', data: 'EXCLUDED' }] });
+  send({ role: 'toolResult', content: 'EXCLUDED' });
+  send({ role: 'custom', content: 'EXCLUDED' });
+  const message = {
+    role: 'assistant', provider: 'openai', model: 'requested-alias', responseModel: 'gpt-4.1-mini',
+    responseId: 'r1', stopReason: 'toolUse', content: [{ type: 'text', text: 'EXCLUDED' }],
+    diagnostics: ['EXCLUDED'], errorMessage: 'EXCLUDED',
+    usage: { input: 100, cacheRead: 50, cacheWrite: 0, output: 10, reasoning: 3, totalTokens: 160,
+      extra: 'EXCLUDED', cost: { total: 0.001, totalFromProvider: true, extra: 'EXCLUDED' } },
+  };
+  send(message);
+  send(message);
+  f.emit('turn_end', { turnIndex: 0, message });
+  await f.commands.get('atel').handler('off', f.ctx);
+  send({ role: 'user', content: 'EXCLUDED' });
+  send({ ...message, responseId: 'EXCLUDED' });
+  const events = f.events();
+  assert(!JSON.stringify(events).includes('EXCLUDED'));
+  assert.equal(events[0].payload.capturePrompts, true);
+  assert.equal(events[0].payload.captureUsage, true);
+  const messages = events.filter(e => e.type === 'message_end').map(e => e.payload.message);
+  assert.deepEqual(messages.map(m => m.role), ['user', 'user', 'assistant', 'assistant']);
+  assert.equal(messages[0].content, 'PROMPT one');
+  assert.deepEqual(messages[1].content, [{ type: 'text', text: 'PROMPT two' }, { type: 'text', text: 'line two' }]);
+  const id = events[0].session_id;
+  const cost = JSON.parse(f.run('--json', 'cost', '--session', id, '--details'));
+  assert.equal(cost.records.length, 1);
+  assert.equal(cost.records[0].evidence.length, 2);
+  assert.equal(cost.records[0].model, 'gpt-4.1-mini');
+  assert.equal(cost.records[0].requested_model, 'requested-alias');
+  assert.equal(cost.records[0].usage.reasoning, 3);
+  assert.equal(JSON.parse(cost.records[0].reported_cost).totalFromProvider, true);
+  assert.equal(cost.summary.coverage.priced, 1);
+  assert.deepEqual(cost.summary.known_tokens, { input: '100', cache_read: '50', cache_write: '0', output: '10' });
+  const summary = JSON.parse(f.run('--json', 'summary', id));
+  const report = JSON.parse(f.run('--json', 'report', '--details'));
+  assert.deepEqual(summary.usage.summary.known_tokens, cost.summary.known_tokens);
+  assert.deepEqual(report.cost.summary.known_tokens, cost.summary.known_tokens);
+  assert(!JSON.stringify([cost, summary, report]).includes('PROMPT'));
+});
+
+test('Pi prompt and usage controls are independent', async () => {
+  for (const key of ['ATEL_PI_PROMPTS', 'ATEL_PI_USAGE']) {
+    const f = fixture(key);
+    f.run('attach', 'pi');
+    const install = await load(join(f.cwd, '.pi/extensions/atel.ts'));
+    process.env[key] = '0';
+    try { install(f.api); } finally { delete process.env[key]; }
+    f.emit('session_start');
+    f.emit('message_end', { message: { role: 'user', content: 'test' } });
+    f.emit('message_end', { message: { role: 'assistant', model: 'demo', stopReason: 'aborted' } });
+    const events = f.events();
+    assert.equal(events.length, 2);
+    assert.equal(events[1].payload.message.role, key === 'ATEL_PI_PROMPTS' ? 'assistant' : 'user');
+    if (key === 'ATEL_PI_PROMPTS') {
+      const summary = JSON.parse(f.run('--json', 'summary', events[0].session_id));
+      assert.equal(summary.usage.summary.coverage.missing_usage, 1);
+      assert(summary.observations.some(o => o.kind === 'interruption'));
+    }
+  }
+});
+
+test('ATEL_PI_TOOLS=0 omits payloads but preserves error and timing metadata', async () => {
+  const f = fixture('metadata');
+  f.run('attach', 'pi');
+  const install = await load(join(f.cwd, '.pi/extensions/atel.ts'));
+  process.env.ATEL_PI_TOOLS = '0';
+  try { install(f.api); } finally { delete process.env.ATEL_PI_TOOLS; }
+  f.emit('session_start');
+  f.emit('message_end', { message: { role: 'user', content: 'PRIVATE' } });
+  f.emit('message_end', { message: { role: 'assistant', provider: 'PRIVATE', usage: { input: 123 } } });
+  const call = { toolCallId: 'meta', toolName: 'read' };
+  f.emit('tool_execution_start', { ...call, args: { path: 'PRIVATE' } });
+  f.emit('tool_execution_end', { ...call, result: 'PRIVATE', isError: false, durationMs: 0 });
+  const events = f.events();
+  assert.equal(events[0].payload.toolCapture, 'metadata');
+  assert(!JSON.stringify(events).includes('PRIVATE'));
+  assert(!('args' in events[1].payload));
+  assert(!('result' in events[2].payload));
+  const detail = JSON.parse(f.run('--json', 'action', '--input', '--output', events[1].id));
+  assert.equal(detail.input, undefined);
+  assert.equal(detail.output, undefined);
+  assert.equal(detail.tool_error, false);
+  assert.equal(detail.reported_duration_ms, 0);
+});
+
+test('global Pi discovers ancestors, respects legacy consent, and yields to a trusted local install', async () => {
+  const f = fixture('auto');
+  f.run('attach', '--global', 'pi');
+  const install = await load(join(process.env.PI_CODING_AGENT_DIR, 'extensions/atel-auto.ts'));
+  install(f.api);
+  f.ctx.cwd = join(f.cwd, 'nested');
+  mkdirSync(f.ctx.cwd);
+  f.api.appendEntry('telemetry.capture-off.v1', 'auto');
+  f.emit('session_start');
+  assert.equal(f.events().length, 0);
+  await f.commands.get('atel').handler('on', f.ctx);
+  f.emit('tool_execution_start', { toolCallId: 'global', toolName: 'read', args: { path: 'sample' } });
+  f.emit('tool_execution_end', { toolCallId: 'global', toolName: 'read', result: null, isError: false });
+  f.emit('session_shutdown');
+  f.run('attach', 'pi');
+  f.ctx.cwd = f.cwd;
+  f.emit('session_start');
+  f.emit('turn_start');
+  const events = f.events();
+  assert.deepEqual(events.map(e => e.type), ['capture.resumed', 'tool_execution_start', 'tool_execution_end', 'session_shutdown']);
+  assert.equal(events[0].payload.toolCapture, 'full');
+  assert.deepEqual(events[1].payload.args, { path: 'sample' });
+  assert.equal(events[2].payload.result, null);
+});
+
+test('omp preserves subagent identity and keeps failed acknowledgements pending', async () => {
+  const f = fixture('omp');
+  f.run('attach', 'omp');
+  const install = await load(join(f.cwd, '.omp/extensions/atel.ts'));
+  const pending = join(root, 'pending');
+  mkdirSync(pending);
+  process.env.ATEL_CAPTURE_STATUS_DIR = pending;
+  process.env.ATEL_SESSION_ID = 'launched';
+  install(f.api);
+  install(f.api);
+  f.emit('message_end', { message: { role: 'assistant', content: 'done' } });
+  const [event] = f.events();
+  assert.equal(event.session_id, 'launched');
+  assert.equal(event.source_session_id, 'omp');
+  assert.equal(event.agent_id, 'child');
+  assert.equal(event.parent_agent_id, 'parent');
+  assert.equal(event.payload.message.content, 'done');
+  const call = { toolName: 'bash', toolCallId: 'omp-call' };
+  f.emit('tool_execution_start', { ...call, args: { command: 'pwd' } });
+  f.emit('tool_execution_end', { ...call, result: { content: [{ type: 'text', text: '/sample' }] }, isError: false });
+  const [action] = JSON.parse(f.run('--json', 'actions', '--session', 'launched', '--command', 'pwd'));
+  const detail = JSON.parse(f.run('--json', 'action', '--input', '--output', action.id));
+  assert.equal(detail.input.command, 'pwd');
+  assert.equal(detail.output.text, '/sample');
+  assert.equal(detail.tool_error, false);
+  assert.deepEqual(readdirSync(pending), []);
+  const circular = {};
+  circular.self = circular;
+  assert.throws(() => f.emit('message_end', { message: circular }), /capture failed/);
+  f.emit('turn_end');
+  assert.equal(readdirSync(pending).length, 1);
+});
