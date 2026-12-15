@@ -6,6 +6,7 @@ import (
 	"strconv"
 	"testing"
 
+	"github.com/zencefilefendi/mnemosyne/internal/cost"
 	"github.com/zencefilefendi/mnemosyne/internal/model"
 	"github.com/zencefilefendi/mnemosyne/internal/report"
 )
@@ -117,4 +118,18 @@ func BenchmarkActionSearchLarge(b *testing.B) {
 			}
 		})
 	}
+	b.Run("session_summary", func(b *testing.B) {
+		for b.Loop() {
+			if _, err := s.SessionReport(ctx, report.Query{SessionID: "session-7", IncludeUsage: true}); err != nil {
+				b.Fatal(err)
+			}
+		}
+	})
+	b.Run("project_cost", func(b *testing.B) {
+		for b.Loop() {
+			if _, err := s.CostSnapshot(ctx, cost.Selection{}); err != nil {
+				b.Fatal(err)
+			}
+		}
+	})
 }

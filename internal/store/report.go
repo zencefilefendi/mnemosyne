@@ -52,7 +52,7 @@ func (s *Store) SessionReport(ctx context.Context, q report.Query) (report.Snaps
 		return report.Snapshot{}, fmt.Errorf("read report execution: %w", err)
 	}
 	builder := reportBuilder{out: &out, agents: map[string]*report.Agent{}, parentEvidence: map[string]map[string]model.Evidence{}, tools: map[string]*report.Tool{}, observations: map[string]*report.Observation{}, unsupported: map[string]int64{}}
-	if err := builder.events(ctx, tx, q.SessionID); err != nil {
+	if err := builder.events(ctx, tx, q.SessionID, q.IncludeEntries); err != nil {
 		return report.Snapshot{}, err
 	}
 	if err := builder.actions(ctx, tx, q); err != nil {
@@ -114,7 +114,7 @@ const reportEventsSQL = `WITH native AS (
  AND json_extract(body,'$.message.stopReason') = 'aborted' THEN 1 ELSE 0 END
  FROM native ORDER BY sequence`
 
-func (b *reportBuilder) events(ctx context.Context, tx *sql.Tx, session string) error {
+func (b *reportBuilder) events(ctx context.Context, tx *sql.Tx, session string, entries bool) error {
 	rows, err := tx.QueryContext(ctx, reportEventsSQL, session, b.out.ThroughSequence)
 	if err != nil {
 		return fmt.Errorf("project report events: %w", err)
@@ -206,7 +206,9 @@ func (b *reportBuilder) events(ctx context.Context, tx *sql.Tx, session string) 
 		case "interruption":
 			b.observation("interruption", e.Evidence, "", e.Type)
 		}
-		b.out.Entries = append(b.out.Entries, e)
+		if entries {
+			b.out.Entries = append(b.out.Entries, e)
+		}
 	}
 	if err := rows.Err(); err != nil {
 		return fmt.Errorf("finish report events: %w", err)
@@ -383,6 +385,9 @@ func (b *reportBuilder) actions(ctx context.Context, tx *sql.Tx, q report.Query)
 	}
 	if err := rows.Close(); err != nil {
 		return err
+	}
+	if !q.IncludeEntries {
+		return nil
 	}
 	// keyed includes every observation, not just the canonical stage selected by
 	// grouped. Repeated stage events remain separate timeline evidence while the

@@ -13,6 +13,9 @@ type Query struct {
 	ThroughSequence int64
 	IncludePreviews bool
 	IncludeUsage    bool
+	// IncludeEntries builds the per-event timeline. Aggregates never need it,
+	// and on a long execution it is most of the report's work.
+	IncludeEntries bool
 }
 
 type Entry struct {

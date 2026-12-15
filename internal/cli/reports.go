@@ -34,6 +34,7 @@ func (a *App) summary(ctx context.Context, args []string) error {
 		return usage("summary requires SESSION_ID; --through must be positive and --pricing must name a file when supplied")
 	}
 	q.SessionID = f.Arg(0)
+	q.IncludeEntries = q.IncludePreviews // Previews are read from timeline entries.
 	catalog, err := cost.LoadCatalog(*pricing)
 	if err != nil {
 		return err
@@ -156,7 +157,7 @@ func reportShellArg(value string) string {
 
 func (a *App) timeline(ctx context.Context, args []string) error {
 	f := a.flags("timeline")
-	q := report.Query{}
+	q := report.Query{IncludeEntries: true}
 	f.StringVar(&q.SessionID, "session", "", "capture execution ID (required)")
 	f.Int64Var(&q.ThroughSequence, "through", 0, "positive inclusive snapshot sequence")
 	f.BoolVar(&q.IncludePreviews, "previews", false, "include bounded action previews")

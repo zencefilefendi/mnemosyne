@@ -63,8 +63,11 @@
 
 Ölçüm: `MNEMO_BENCH_EVENTS=100000 go test -run '^$' -bench ActionSearchLarge ./internal/store`
 
-- [ ] Oturum özeti: 10.000 olaylık tek oturumda 640 ms (eylem sayımı 250, maliyet 130, olay taraması 130) → SQL içi toplama
-- [ ] Maliyet projeksiyonunun da yazma anında türetilmesi
+- [x] Bellek eşlemeli okuma (`mmap_size`): sayfa başına `pread` sistem çağrısı kalktı (10k aramada 15 → 8 ms)
+- [x] Özet artık zaman çizelgesini yalnızca `--previews` ile kuruyor (girişli/girişsiz toplamların eşitliği testli)
+- [x] Oturum özeti 100k olaylı projede, 2.000 olaylık oturum için: 231 ms (oturum boyutuyla doğrusal, proje boyutundan bağımsız)
+- [ ] **Proje geneli maliyet: 100k olayda 1,7 s** (olay başına ~12 µs JSON süzme). Çözüm: maliyet gözlemlerini de yazma anında türetmek
+  (kullanım taşıyan olaylar + ayrıştırılamayan olaylar). Yük doğrulamasını önbelleğe almak tek başına yalnızca %21 kazandırıyor (ölçüldü), bu yüzden ayrı şema sürümüne değmez.
 - [ ] 1M olay ölçümü
 
 ### Faz 2 — Kayıpsız, bloklamayan ingest

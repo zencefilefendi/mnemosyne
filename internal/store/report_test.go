@@ -38,7 +38,7 @@ func TestSessionReportBoundedInterleavedActionsAndStageLocalMetadata(t *testing.
 	other := actionEvent(t, ctx, s, "omp", "execution", `{"type":"tool_execution_start","source_session_id":"source","agent_id":"b","parent_agent_id":"a","toolCallId":"same","toolName":"read","args":{"path":"private"}}`)
 	duplicate := actionEvent(t, ctx, s, "omp", "execution", `{"type":"tool_execution_start","source_session_id":"source","agent_id":"a","toolCallId":"same","toolName":"bash","args":{"command":"again"}}`)
 	end := actionEvent(t, ctx, s, "omp", "execution", `{"type":"tool_execution_end","source_session_id":"source","agent_id":"a","toolCallId":"same","toolName":"bash","isError":true,"result":{"content":"private output","exit_code":7}}`)
-	bounded, err := s.SessionReport(ctx, report.Query{SessionID: "execution", ThroughSequence: duplicate.Sequence})
+	bounded, err := s.SessionReport(ctx, report.Query{IncludeEntries: true, SessionID: "execution", ThroughSequence: duplicate.Sequence})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -53,7 +53,7 @@ func TestSessionReportBoundedInterleavedActionsAndStageLocalMetadata(t *testing.
 			t.Fatalf("private/future metadata: %+v", e)
 		}
 	}
-	current, err := s.SessionReport(ctx, report.Query{SessionID: "execution", IncludePreviews: true})
+	current, err := s.SessionReport(ctx, report.Query{IncludeEntries: true, SessionID: "execution", IncludePreviews: true})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -83,7 +83,7 @@ func TestSessionReportActionUnknownOutcomesAndDeniedProposal(t *testing.T) {
 	denied := actionEvent(t, ctx, s, "omp", "execution", `{"type":"tool_approval_resolved","toolCallId":"denied","toolName":"bash","approved":false}`)
 	result := actionEvent(t, ctx, s, "omp", "execution", `{"type":"tool_result","toolCallId":"result-only","toolName":"read","content":"not proof of success"}`)
 	actionEvent(t, ctx, s, "omp", "execution", `{"type":"tool_execution_update","toolCallId":"update-only","toolName":"bash","partialResult":"private"}`)
-	out, err := s.SessionReport(ctx, report.Query{SessionID: "execution"})
+	out, err := s.SessionReport(ctx, report.Query{IncludeEntries: true, SessionID: "execution"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -110,7 +110,7 @@ func TestSessionReportUsesSameReconciledUsageAndGlobalWatermark(t *testing.T) {
 	boundary := actionEvent(t, ctx, s, "omp", "other", `{"type":"agent_start"}`)
 	actionEvent(t, ctx, s, "omp", "execution", `{"type":"message_end","source_session_id":"source","message":{"role":"assistant","provider":"openai","model":"gpt-5","upstreamModel":"gpt-5","serviceTier":"standard","responseId":"response","usage":{"input":99,"output":2,"cacheRead":0,"cacheWrite":0}}}`)
 	for _, through := range []int64{boundary.Sequence, 0} {
-		out, err := s.SessionReport(ctx, report.Query{SessionID: "execution", ThroughSequence: through, IncludeUsage: true})
+		out, err := s.SessionReport(ctx, report.Query{IncludeEntries: true, SessionID: "execution", ThroughSequence: through, IncludeUsage: true})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -127,7 +127,7 @@ func TestSessionReportUsesSameReconciledUsageAndGlobalWatermark(t *testing.T) {
 		if through == 0 && out.UsageRecords[0].State != "conflict" {
 			t.Fatalf("expected current conflict: %+v", out.UsageRecords)
 		}
-		withoutUsage, err := s.SessionReport(ctx, report.Query{SessionID: "execution", ThroughSequence: through})
+		withoutUsage, err := s.SessionReport(ctx, report.Query{IncludeEntries: true, SessionID: "execution", ThroughSequence: through})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -145,7 +145,7 @@ func TestSessionReportHistoricalCaptureEndAndMutableEndOmission(t *testing.T) {
 	if err := s.EndSession(ctx, "execution", &code); err != nil {
 		t.Fatal(err)
 	}
-	manual, err := s.SessionReport(ctx, report.Query{SessionID: "execution"})
+	manual, err := s.SessionReport(ctx, report.Query{IncludeEntries: true, SessionID: "execution"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -153,14 +153,14 @@ func TestSessionReportHistoricalCaptureEndAndMutableEndOmission(t *testing.T) {
 		t.Fatalf("mutable/harness end leaked: %+v", manual)
 	}
 	ended := actionEvent(t, ctx, s, "omp", "execution", `{"type":"capture.ended","exit_code":7,"capture_error":true,"error":"private diagnostic"}`)
-	bounded, err := s.SessionReport(ctx, report.Query{SessionID: "execution", ThroughSequence: harnessEnd.Sequence})
+	bounded, err := s.SessionReport(ctx, report.Query{IncludeEntries: true, SessionID: "execution", ThroughSequence: harnessEnd.Sequence})
 	if err != nil {
 		t.Fatal(err)
 	}
 	if bounded.Execution.EndedAt != "" || bounded.Execution.ExitCode != nil || reportObservation(bounded, "capture_failure") != nil {
 		t.Fatalf("historical end leaked: %+v", bounded)
 	}
-	current, err := s.SessionReport(ctx, report.Query{SessionID: "execution"})
+	current, err := s.SessionReport(ctx, report.Query{IncludeEntries: true, SessionID: "execution"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -174,7 +174,7 @@ func TestSessionReportEmptySessionValidationAndArrays(t *testing.T) {
 	if err := s.StartSession(ctx, model.Session{ID: "empty", Harness: "omp", AdapterVersion: "1"}); err != nil {
 		t.Fatal(err)
 	}
-	out, err := s.SessionReport(ctx, report.Query{SessionID: "empty"})
+	out, err := s.SessionReport(ctx, report.Query{IncludeEntries: true, SessionID: "empty"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -189,7 +189,7 @@ func TestSessionReportEmptySessionValidationAndArrays(t *testing.T) {
 			t.Fatalf("invalid query: %v", err)
 		}
 	}
-	if _, err := s.SessionReport(ctx, report.Query{SessionID: "missing"}); !errors.Is(err, model.ErrNotFound) {
+	if _, err := s.SessionReport(ctx, report.Query{IncludeEntries: true, SessionID: "missing"}); !errors.Is(err, model.ErrNotFound) {
 		t.Fatalf("missing: %v", err)
 	}
 }
@@ -207,7 +207,7 @@ func TestSessionReportPrivateMalformedMetadataAndKnownContentOmission(t *testing
 	} {
 		actionEvent(t, ctx, s, "omp", "execution", raw)
 	}
-	out, err := s.SessionReport(ctx, report.Query{SessionID: "execution", IncludeUsage: true})
+	out, err := s.SessionReport(ctx, report.Query{IncludeEntries: true, SessionID: "execution", IncludeUsage: true})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -244,7 +244,7 @@ func TestSessionReportScopedParentsConflictsAndDeterministicObservations(t *test
 		actionEvent(t, ctx, s, "omp", "execution", fmt.Sprintf(`{"type":"auto_retry_start","agent_id":"%d","error":"private"}`, i))
 		actionEvent(t, ctx, s, "omp", "execution", fmt.Sprintf(`{"type":"tool_execution_end","agent_id":"%d","toolCallId":"call","toolName":"bash","isError":true}`, i))
 	}
-	out, err := s.SessionReport(ctx, report.Query{SessionID: "execution"})
+	out, err := s.SessionReport(ctx, report.Query{IncludeEntries: true, SessionID: "execution"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -263,7 +263,7 @@ func TestSessionReportScopedParentsConflictsAndDeterministicObservations(t *test
 		}
 	}
 	for range 3 {
-		again, err := s.SessionReport(ctx, report.Query{SessionID: "execution"})
+		again, err := s.SessionReport(ctx, report.Query{IncludeEntries: true, SessionID: "execution"})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -290,7 +290,7 @@ func TestSessionReportCodexLifecycleAndTurnGeneration(t *testing.T) {
 	} {
 		actionEvent(t, ctx, s, "codex", "execution", raw)
 	}
-	out, err := s.SessionReport(ctx, report.Query{SessionID: "execution"})
+	out, err := s.SessionReport(ctx, report.Query{IncludeEntries: true, SessionID: "execution"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -311,7 +311,7 @@ func TestSessionReportOMPInterruptionAndCaptureFailureWithoutStart(t *testing.T)
 	ctx, _, s := project(t)
 	interrupted := actionEvent(t, ctx, s, "omp", "execution", `{"type":"message_end","message":{"role":"assistant","stopReason":"aborted","content":"private"}}`)
 	failed := actionEvent(t, ctx, s, "omp", "execution", `{"type":"capture.failed","stage":"launch","error":"private failure"}`)
-	out, err := s.SessionReport(ctx, report.Query{SessionID: "execution"})
+	out, err := s.SessionReport(ctx, report.Query{IncludeEntries: true, SessionID: "execution"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -323,5 +323,32 @@ func TestSessionReportOMPInterruptionAndCaptureFailureWithoutStart(t *testing.T)
 	}
 	if len(out.Unsupported) != 0 {
 		t.Fatalf("known events: %+v", out.Unsupported)
+	}
+}
+
+// Aggregates are identical whether or not the per-event timeline is built.
+func TestSessionReportWithoutEntriesKeepsAggregates(t *testing.T) {
+	ctx, _, s := project(t)
+	for _, raw := range []string{
+		`{"type":"tool_call","toolCallId":"a","toolName":"bash","input":{"command":"false"}}`,
+		`{"type":"tool_execution_end","toolCallId":"a","toolName":"bash","result":{"details":{"exitCode":1}},"isError":true}`,
+		`{"type":"auto_retry_start"}`,
+	} {
+		actionEvent(t, ctx, s, "omp", "exec", raw)
+	}
+	full, err := s.SessionReport(ctx, report.Query{SessionID: "exec", IncludeEntries: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	lean, err := s.SessionReport(ctx, report.Query{SessionID: "exec"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(full.Entries) == 0 || len(lean.Entries) != 0 {
+		t.Fatalf("entries: full=%d lean=%d", len(full.Entries), len(lean.Entries))
+	}
+	full.Entries, lean.Entries = nil, nil
+	if !reflect.DeepEqual(full, lean) {
+		t.Fatalf("aggregates differ:\nfull=%+v\nlean=%+v", full, lean)
 	}
 }

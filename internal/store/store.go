@@ -143,6 +143,11 @@ func connect(ctx context.Context, path string, writable bool) (*sql.DB, error) {
 	// (profiled: two thirds of query time in write/read syscalls). Keep them in
 	// memory (a per-connection setting).
 	q.Add("_pragma", "temp_store(2)")
+	// Full scans of a few-megabyte log otherwise re-read every page with a
+	// pread syscall through the 2 MiB cache (profiled: most of report time).
+	// Memory-mapped reads use the OS page cache directly; WAL keeps writes
+	// conventional, so this changes no durability guarantee.
+	q.Add("_pragma", "mmap_size(268435456)")
 	q.Add("_pragma", "foreign_keys(1)")
 	q.Add("_pragma", "synchronous(FULL)")
 	u.RawQuery = q.Encode()

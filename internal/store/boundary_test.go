@@ -35,7 +35,7 @@ func TestUnrepresentableNumbersRemainUnknown(t *testing.T) {
 			t.Fatalf("invented numeric metadata: %+v", a)
 		}
 	}
-	r, err := s.SessionReport(ctx, report.Query{SessionID: in.SessionID})
+	r, err := s.SessionReport(ctx, report.Query{IncludeEntries: true, SessionID: in.SessionID})
 	if err != nil || r.Execution.ExitCode != nil {
 		t.Fatalf("exit: %+v %v", r.Execution, err)
 	}
@@ -66,7 +66,7 @@ func FuzzEvidenceProjections(f *testing.F) {
 		if _, err := s.Actions(ctx, model.ActionQuery{Limit: 1}); err != nil {
 			t.Fatal(err)
 		}
-		if _, err := s.SessionReport(ctx, report.Query{SessionID: "fuzz", IncludeUsage: true}); err != nil {
+		if _, err := s.SessionReport(ctx, report.Query{IncludeEntries: true, SessionID: "fuzz", IncludeUsage: true}); err != nil {
 			t.Fatal(err)
 		}
 	})

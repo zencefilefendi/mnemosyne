@@ -60,7 +60,7 @@ func TestRawOnlyEventsRemainReadableWithoutPoisoningReports(t *testing.T) {
 		t.Fatalf("detail: %+v %v", detail, err)
 	}
 	for _, usage := range []bool{false, true} {
-		r, err := reader.SessionReport(ctx, report.Query{SessionID: in.SessionID, IncludeUsage: usage})
+		r, err := reader.SessionReport(ctx, report.Query{IncludeEntries: true, SessionID: in.SessionID, IncludeUsage: usage})
 		if err != nil || len(r.Unsupported) != 1 || r.Unsupported[0].Count != 3 || r.Unsupported[0].Type != "unprojectable_payload" {
 			t.Fatalf("report: %+v %v", r.Unsupported, err)
 		}
