@@ -69,30 +69,8 @@ var whole = map[string]bool{"private_key": true}
 
 const windowBefore, windowAfter = 96, 4096
 
-func asciiLower(s string) string {
-	b := []byte(s)
-	for i, c := range b {
-		if c >= 'A' && c <= 'Z' {
-			b[i] = c + 32
-		}
-	}
-	return string(b)
-}
-
-// windows returns merged [start, end) ranges around trigger occurrences.
-func windows(lower string, keys []string) [][2]int {
-	var ranges [][2]int
-	for _, k := range keys {
-		for from := 0; ; {
-			i := strings.Index(lower[from:], k)
-			if i < 0 {
-				break
-			}
-			at := from + i
-			ranges = append(ranges, [2]int{max(0, at-windowBefore), min(len(lower), at+len(k)+windowAfter)})
-			from = at + len(k)
-		}
-	}
+// mergeRanges sorts and merges overlapping [start, end) windows.
+func mergeRanges(ranges [][2]int) [][2]int {
 	if len(ranges) < 2 {
 		return ranges
 	}
@@ -108,6 +86,22 @@ func windows(lower string, keys []string) [][2]int {
 	}
 	return merged
 }
+
+const markerTrigger = "[redacted:"
+
+// triggerAC finds every detector trigger, and existing markers, in one pass.
+// triggerDetector maps a pattern ID to its detector index (-1: marker).
+var triggerAC, triggerDetector = func() (*acMatcher, []int) {
+	var patterns []string
+	var owner []int
+	for i, d := range detectors {
+		for _, t := range triggers[d.name] {
+			patterns, owner = append(patterns, t), append(owner, i)
+		}
+	}
+	patterns, owner = append(patterns, markerTrigger), append(owner, -1)
+	return newAC(patterns), owner
+}()
 
 // Ordered from most to least specific; overlapping matches keep the first.
 // Distinctive prefixes use a lower length bound than the official format:
@@ -166,21 +160,13 @@ func New(key []byte, disabled []string) (*Redactor, error) {
 // mayMatch reports whether any enabled detector's trigger occurs in b,
 // ignoring ASCII case. Existing markers also count: they must be protected.
 func (r *Redactor) mayMatch(b []byte) bool {
-	lower := asciiLower(string(b))
-	if strings.Contains(lower, "[redacted:") {
-		return true
-	}
-	for _, d := range detectors {
-		if r.disabled[d.name] {
-			continue
-		}
-		for _, t := range triggers[d.name] {
-			if strings.Contains(lower, t) {
-				return true
-			}
-		}
-	}
-	return false
+	found := false
+	triggerAC.scanBytes(b, func(_ int, id int32) bool {
+		d := triggerDetector[id]
+		found = d < 0 || !r.disabled[detectors[d].name]
+		return !found
+	})
+	return found
 }
 
 // Detectors lists detector names.
@@ -205,18 +191,30 @@ type span struct {
 
 // Text redacts secrets in one decoded string.
 func (r *Redactor) Text(s string) (string, []Finding) {
+	// One automaton pass finds every trigger; regexes then run only in
+	// windows around them (or over the whole text for whole detectors).
+	hits := make([][][2]int, len(detectors))
+	hasMarker := false
+	triggerAC.scan(s, func(start int, id int32) bool {
+		d := triggerDetector[id]
+		if d < 0 {
+			hasMarker = true
+		} else if !r.disabled[detectors[d].name] {
+			end := start + len(triggerAC.patterns[id])
+			hits[d] = append(hits[d], [2]int{max(0, start-windowBefore), min(len(s), end+windowAfter)})
+		}
+		return true
+	})
 	// Existing markers are protected spans: redaction must be idempotent.
 	var protected []span
-	for _, m := range marker.FindAllStringIndex(s, -1) {
-		protected = append(protected, span{m[0], m[1], ""})
+	if hasMarker {
+		for _, m := range marker.FindAllStringIndex(s, -1) {
+			protected = append(protected, span{m[0], m[1], ""})
+		}
 	}
 	spans := append([]span(nil), protected...)
-	lower := asciiLower(s)
-	for _, d := range detectors {
-		if r.disabled[d.name] {
-			continue
-		}
-		ranges := windows(lower, triggers[d.name])
+	for di, d := range detectors {
+		ranges := mergeRanges(hits[di])
 		if len(ranges) == 0 {
 			continue
 		}

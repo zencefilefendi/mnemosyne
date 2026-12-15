@@ -32,7 +32,7 @@ step staticcheck;  go run honnef.co/go/tools/cmd/staticcheck@latest ./...
 step govulncheck;  go run golang.org/x/vuln/cmd/govulncheck@latest ./...
 
 fuzztime=${FUZZTIME:-10s}
-for target in adapters:FuzzNormalize adapters:FuzzCleanGroups cost:FuzzParseCatalog cost:FuzzDecimal store:FuzzEvidenceProjections redact:FuzzJSON analysis:FuzzDescribeAndTargets; do
+for target in adapters:FuzzNormalize adapters:FuzzCleanGroups cost:FuzzParseCatalog cost:FuzzDecimal store:FuzzEvidenceProjections redact:FuzzJSON redact:FuzzAhoCorasick analysis:FuzzDescribeAndTargets; do
   step "fuzz ${target#*:} ($fuzztime)"
   go test -run '^$' -fuzz "^${target#*:}\$" -fuzztime "$fuzztime" "./internal/${target%%:*}" | tail -1
 done
