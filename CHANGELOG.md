@@ -1,5 +1,36 @@
 # Changelog
 
+## v0.2.0
+
+### Capture
+- Gemini CLI adapter (`mnemo attach gemini`). Tool hooks carry no call ID,
+  so calls are paired by the ordinal of identical calls. Usage is
+  harvested from the chat recording, with a cursor that survives atomic
+  rewrites. Model replies are not stored.
+- opencode adapter (`mnemo attach opencode`, and `init` when opencode is on
+  PATH). Failed tools are captured from the tool part's error state, and
+  completed messages provide usage in opencode's accounting. opencode's
+  cost estimate is kept as the reported cost.
+
+### Analysis and UI
+- Errors and Anomalies tabs in `mnemo ui`; the UI's patterns use the
+  CLI's defaults.
+- Anomaly scores respect each feature's scale. Sub-minute duration noise
+  no longer looks extreme, and a single new host is listed as novelty
+  instead of being reported as a statistical outlier.
+
+### Performance
+- Schema 6: cost rows carry their event identity. The project cost report
+  went from 179 MB and 170–330 ms to 67 MB and 91–94 ms per call
+  (100k tool events, 25k priced responses), with buffer reuse, in-place
+  parsing and pre-sized results.
+- Search picks its plan by selectivity. At 1M events a common needle took
+  595 ms; it now stops once a page is full (100k events: 45 → 12.7 ms).
+  A test keeps both plans' pages identical.
+- Scale-tested at ~1M events. Rare search takes 1.7 ms, pages 2–3 ms and
+  a session summary 118 ms. The project-wide cost report grows linearly
+  with priced responses (~4 µs each).
+
 ## v0.1.0 — first release
 
 Mnemosyne records what coding agents do in a project and keeps it next to the

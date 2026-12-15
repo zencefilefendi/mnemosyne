@@ -11,7 +11,7 @@ Usage: mnemo [--project DIR] [--json] COMMAND [OPTIONS]
 
 Commands:
   init [--storage-only]        Set up project recording and the agent guide
-  attach pi|omp|codex|claude   Configure project-local native capture adapters
+  attach pi|omp|codex|claude|gemini|opencode   Configure project-local capture adapters
   attach --global pi           Enable ordinary Pi launches in initialized projects
   run -- pi [ARGS...]          Launch Pi with prompts, tool data and model usage (MNEMO_PI_TOOLS=0: metadata only)
   run -- omp [ARGS...]         Launch an instrumented interactive/batch session
@@ -86,7 +86,7 @@ No prompts, pager, terminal escapes, or background services.
 
 var commandUsage = map[string]string{
 	"init":          "mnemo [--project DIR] [--json] init [--storage-only]\nCreate local storage, add .mnemo/ to .gitignore, install the project skill and configure Pi, omp, Codex and Claude Code found on PATH. Safe to repeat. Recordings can contain secrets. Review Codex hooks with /hooks; restart running Claude Code sessions to load hooks.\n--storage-only creates the database without changing other files or disabling existing capture.\n",
-	"attach":        "mnemo [--project DIR] [--json] attach pi|omp|codex|claude\nmnemo [--json] attach --global pi\nWith --global pi, install per-user auto-discovery; no project required. Otherwise merge project-local integration files, preserving unrelated hooks. Codex hooks need /hooks trust.\n" + piCaptureNotice,
+	"attach":        "mnemo [--project DIR] [--json] attach pi|omp|codex|claude|gemini|opencode\nmnemo [--json] attach --global pi\nWith --global pi, install per-user auto-discovery; no project required. Otherwise merge project-local integration files, preserving unrelated hooks. Codex hooks need /hooks trust. Gemini CLI hooks go to .gemini/settings.json and run only in trusted folders (init does not add them: that file is usually committed). opencode gets a plugin in .opencode/plugins/mnemo.ts.\n" + piCaptureNotice,
 	"run":           "mnemo [--project DIR] run -- pi|omp|codex|claude [ARGS...]\nForward terminal streams and record an execution. Arguments after run --, including --help/-h, belong to the child. Codex exec --json uses native JSONL ingestion; other modes attach native hooks. A stream parse/write/stdout error does not disable subsequent recording; incomplete capture exits 1 after finalization. Child cwd is unchanged. Global --json is not supported here.\n" + piCaptureNotice,
 	"ingest":        "mnemo [--project DIR] [--json] ingest --harness NAME --session ID [--file PATH|-] [--source-session ID] [--cwd DIR] [--agent ID] [--parent-agent ID] [--source-event ID] [--type TYPE]\nCommit one JSON object. --file defaults to stdin. Session defaults to MNEMO_SESSION_ID. Unknown harnesses use the object's type or explicit --type. Receipt means committed.\n",
 	"drain":         "mnemo [--project DIR] [--json] drain [--wait]\nCommit files that mnemo-hook spooled in .mnemo/spool, in receipt order, exactly once. Without --wait it exits at once if another drainer runs, and otherwise lingers for new files (MNEMO_DRAIN_IDLE_MS, default 30000). With --wait it waits for a running drainer, drains until empty, and exits. Files that cannot be interpreted move to .mnemo/spool/failed with the reason.\n",

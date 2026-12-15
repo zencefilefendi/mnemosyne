@@ -19,7 +19,7 @@ Mnemosyne is a fork of [grahamhelton/atel](https://github.com/grahamhelton/atel)
 (MIT). The upstream README and images are kept in [`docs/upstream/`](docs/upstream/README.md).
 Development direction is in [ROADMAP.md](ROADMAP.md).
 
-Supported harnesses: Claude Code, Pi, omp, Codex.
+Supported harnesses: Claude Code, Gemini CLI, opencode, Pi, omp, Codex.
 
 ## Install
 
@@ -84,7 +84,7 @@ mnemo ui     # prints http://127.0.0.1:PORT/?token=...
 
 A read-only local interface: sessions, overview with API-equivalent cost,
 timeline, action search with full input and output, struggles, recurring
-workflows, network targets (classified by `.mnemo/scope.json` when present)
+workflows, error root causes, unusual executions, network targets (classified by `.mnemo/scope.json` when present)
 and the evidence log status (size, Merkle root, signed tree heads). It binds to loopback only, requires the
 per-run token in the printed URL, rejects non-loopback Host headers (DNS
 rebinding), and serves a nonce-based Content-Security-Policy; recorded text is
@@ -176,6 +176,25 @@ exact payload bytes. Anyone can recompute the Merkle root from it without
 the database. The OTLP export follows the OpenTelemetry GenAI conventions:
 `invoke_agent`, `execute_tool` and `chat` spans with `gen_ai.*` attributes.
 Its IDs are derived from Mnemosyne IDs, so re-exporting is reproducible.
+
+## Gemini CLI and opencode
+
+```sh
+mnemo attach gemini     # hooks in .gemini/settings.json (trusted folders only)
+mnemo attach opencode   # plugin in .opencode/plugins/mnemo.ts (init adds it when opencode is on PATH)
+```
+
+Both record prompts, tool calls with arguments and results (failures
+included), and token usage; model replies are not stored.
+
+- **Gemini CLI.** Its tool hooks carry no call ID, so the k-th call of one
+  tool and input pairs with its k-th result. Usage is read from the chat
+  recording, not from the per-chunk model hooks, and Gemini prices are not
+  in the catalog: its usage is reported as unpriced, never guessed.
+- **opencode.** Failed tools are recorded from the tool part's error
+  state, because opencode skips its after-hook when a tool throws. Usage is
+  read from completed messages, and opencode's own cost estimate is kept as
+  the reported cost.
 
 ## Claude Code
 

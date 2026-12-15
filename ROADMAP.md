@@ -150,3 +150,12 @@ Uygulama sırası: 0 → 3 → 1 → 2 → 4 → 5 → 6 → 7 (0, 3, 2 tamam; 1
 - [x] v4 → v5 göçü eski zinciri önce doğruluyor; bozuk geçmişi yeni günlüğe taşımıyor
 - [x] Maliyet gözlemleri yazma anında: proje maliyeti 100k araç + 25k yanıt olayında 443 → 111 ms (hedef < 100 ms'ye yakın)
 - [x] pi/omp doğrudan kuyruğa yazıyor: olay başına 16 → 7 ms (macOS F_FULLFSYNC), diğer sistemlerde < 1 ms
+
+### v0.2.0 ✅
+- [x] Proje maliyeti < 100 ms (100k araç + 25k yanıt): 91–94 ms, 67 MB (şema 6, yerinde ayrıştırma, önceden boyutlandırma)
+- [x] ~1M olay ölçek testi; yaygın aramada seçiciliğe göre plan (595 ms → sayfa dolunca durur)
+- [x] Arayüz: Hatalar ve Aykırı yürütmeler sekmeleri; aykırılık puanında özellik ölçeği tabanı
+- [x] Gemini CLI adaptörü (sıralı çağrı eşleme, kayıt dosyasından kullanım, canlı hook teslimatı doğrulandı)
+- [x] opencode eklentisi (hata durumundan başarısızlıklar, opencode muhasebesiyle kullanım)
+- [ ] Gemini fiyatları kataloğa (resmî fiyat sayfasından, kaynaklı)
+- [ ] Proje maliyetini artımlı toplamlarla 1M'de de sabit süreye indirmek
