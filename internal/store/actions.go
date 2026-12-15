@@ -315,6 +315,10 @@ func actionPreview(input json.RawMessage) string {
 	return out.String()
 }
 
+// rareSearchMatches is where a search switches from materializing its
+// full-text matches to testing anchors in order.
+var rareSearchMatches = 2000
+
 func (s *Store) Actions(ctx context.Context, q model.ActionQuery) ([]model.Action, error) {
 	if q.After < 0 || q.ThroughSequence < 0 || q.Limit < 0 || q.Limit > 10000 {
 		return nil, fmt.Errorf("action cursor, boundary, or limit: %w", model.ErrInvalid)
@@ -367,10 +371,24 @@ func (s *Store) Actions(ctx context.Context, q model.ActionQuery) ([]model.Actio
 		if needle == "" {
 			continue
 		}
+		phrase := `"` + strings.ReplaceAll(needle, `"`, `""`) + `"`
+		rare := false
 		if utf8.RuneCountInString(needle) >= 3 {
-			// Uncorrelated: the full-text query runs once, not per candidate.
+			// The plan depends on selectivity. A rare needle's matches are
+			// few: materialize them once (uncorrelated). A common needle has
+			// so many that materializing them all dominates (595 ms at 1M
+			// events): walk anchors in order and test each instead, which
+			// stops as soon as a page is full. Both are supersets of the
+			// exact filters applied afterwards.
+			var probed int
+			if err := tx.QueryRowContext(ctx, "SELECT count(*) FROM (SELECT rowid FROM action_search WHERE action_search MATCH ? LIMIT ?)", phrase, rareSearchMatches).Scan(&probed); err != nil {
+				return nil, fmt.Errorf("probe action search: %w", err)
+			}
+			rare = probed < rareSearchMatches
+		}
+		if rare {
 			narrow += " AND c.identity IN (SELECT x.identity FROM action_observations x WHERE x.sequence IN (SELECT rowid FROM action_search WHERE action_search MATCH ?)" + bound + ")"
-			narrowArgs = append(append(narrowArgs, `"`+strings.ReplaceAll(needle, `"`, `""`)+`"`), boundArgs...)
+			narrowArgs = append(append(narrowArgs, phrase), boundArgs...)
 		} else {
 			narrow += " AND EXISTS (SELECT 1 FROM action_observations x WHERE x.identity = c.identity" + bound + " AND instr(x.search_text, ?) > 0)"
 			narrowArgs = append(append(narrowArgs, boundArgs...), needle)
