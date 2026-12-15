@@ -139,6 +139,21 @@ func (a *App) execute(ctx context.Context, args []string) (int, error) {
 		return 0, a.doctor(ctx, args)
 	case "backup":
 		return 0, a.backup(ctx, args)
+	case "migrate":
+		if len(args) != 0 {
+			return 0, usage("migrate takes no arguments")
+		}
+		// Opening for write performs any pending upgrade, after a backup.
+		s, err := a.open(ctx, true)
+		if err != nil {
+			return 0, err
+		}
+		defer s.Close()
+		p, err := s.Project(ctx)
+		if err != nil {
+			return 0, err
+		}
+		return 0, a.print(map[string]any{"database": p.Database, "schema_version": store.SchemaVersion}, fmt.Sprintf("Database schema is current (version %d): %s\n", store.SchemaVersion, terminalText(p.Database, false)))
 	case "session":
 		return 0, a.sessionEnd(ctx, args)
 	default:

@@ -336,7 +336,7 @@ func reportActionError(a projectedAction) bool {
 }
 
 func (b *reportBuilder) actions(ctx context.Context, tx *sql.Tx, q report.Query) error {
-	projection := actionProjection(" AND session_id = ? AND sequence <= ?")
+	projection := actionProjection(" AND o.session_id = ? AND o.sequence <= ?")
 	// Aggregate scanning never needs input. Explicit previews below use only the
 	// input carried by that individual stage, never a later effective input.
 	selection := actionSelect(false)

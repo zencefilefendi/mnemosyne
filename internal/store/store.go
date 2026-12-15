@@ -17,7 +17,10 @@ import (
 	sqlite3 "modernc.org/sqlite/lib"
 )
 
-const schemaVersion = 1
+const schemaVersion = 2
+
+// SchemaVersion is the database schema this build reads and writes.
+const SchemaVersion = schemaVersion
 
 // Store owns one SQLite connection. Separate processes coordinate through SQLite.
 type Store struct {
@@ -135,6 +138,11 @@ func connect(ctx context.Context, path string, writable bool) (*sql.DB, error) {
 		q.Set("mode", "ro")
 	}
 	q.Add("_pragma", "busy_timeout(10000)")
+	// Action and cost projections materialize CTEs into ephemeral tables. With
+	// SQLite's 2 MiB default cache they spill to temporary files on every read
+	// (profiled: two thirds of query time in write/read syscalls). Keep them in
+	// memory (a per-connection setting).
+	q.Add("_pragma", "temp_store(2)")
 	q.Add("_pragma", "foreign_keys(1)")
 	q.Add("_pragma", "synchronous(FULL)")
 	u.RawQuery = q.Encode()
@@ -192,7 +200,7 @@ func Init(ctx context.Context, root string) (model.Project, error) {
 	if err := tx.QueryRowContext(ctx, "PRAGMA user_version").Scan(&version); err != nil {
 		return model.Project{}, fmt.Errorf("read schema version: %w", err)
 	}
-	if version != 0 && version != schemaVersion {
+	if version != 0 && version != 1 && version != schemaVersion {
 		return model.Project{}, fmt.Errorf("unsupported database schema version %d: %w", version, model.ErrInvalid)
 	}
 	if version == 0 {
@@ -203,18 +211,21 @@ func Init(ctx context.Context, root string) (model.Project, error) {
 		if objects != 0 {
 			return model.Project{}, fmt.Errorf("database belongs to another application: %w", model.ErrInvalid)
 		}
-		if _, err := tx.ExecContext(ctx, schema); err != nil {
+		if _, err := tx.ExecContext(ctx, schema+schemaV2); err != nil {
 			return model.Project{}, fmt.Errorf("initialize database schema: %w: %w", model.ErrInvalid, err)
 		}
 		if _, err := tx.ExecContext(ctx, "INSERT INTO project (singleton, id, created_at) VALUES (1, ?, ?)", model.NewID(), model.Now()); err != nil {
 			return model.Project{}, fmt.Errorf("initialize project identity: %w", err)
 		}
-		if _, err := tx.ExecContext(ctx, "PRAGMA user_version = 1"); err != nil {
+		if _, err := tx.ExecContext(ctx, fmt.Sprintf("PRAGMA user_version = %d", schemaVersion)); err != nil {
 			return model.Project{}, fmt.Errorf("set schema version: %w", err)
 		}
 	}
 	if err := tx.Commit(); err != nil {
 		return model.Project{}, fmt.Errorf("commit initialization: %w", err)
+	}
+	if err := s.migrate(ctx); err != nil {
+		return model.Project{}, err
 	}
 	if err := s.validateSchema(ctx); err != nil {
 		return model.Project{}, err
@@ -284,6 +295,14 @@ func Open(ctx context.Context, root string, writable bool) (*Store, error) {
 		return nil, err
 	}
 	s := &Store{db: db, root: root, path: path, writable: writable}
+	if writable {
+		// Upgrades happen only through writers, which already accept that
+		// they change the database; readers never modify it.
+		if err := s.migrate(ctx); err != nil {
+			s.Close()
+			return nil, err
+		}
+	}
 	if err := s.validateSchema(ctx); err != nil {
 		s.Close()
 		return nil, err
@@ -323,6 +342,9 @@ func (s *Store) validateSchema(ctx context.Context) error {
 	if err := s.db.QueryRowContext(ctx, "PRAGMA user_version").Scan(&version); err != nil {
 		return fmt.Errorf("read schema version: %w", err)
 	}
+	if version == 1 && !s.writable {
+		return fmt.Errorf("database uses schema 1; run mnemo migrate (a backup is written first): %w", model.ErrConflict)
+	}
 	if version != schemaVersion {
 		return fmt.Errorf("unsupported database schema version %d: %w", version, model.ErrInvalid)
 	}
@@ -332,6 +354,8 @@ func (s *Store) validateSchema(ctx context.Context) error {
 		"SELECT " + sessionColumns + " FROM sessions s LIMIT 0",
 		"SELECT " + eventColumns + " FROM events LIMIT 0",
 		"SELECT harness, source_session_id, session_id FROM source_sessions LIMIT 0",
+		"SELECT " + actionKeyedColumns + ", anchor, search_text FROM action_observations LIMIT 0",
+		"SELECT rowid FROM action_search LIMIT 0",
 	} {
 		rows, err := s.db.QueryContext(ctx, query)
 		if err != nil {

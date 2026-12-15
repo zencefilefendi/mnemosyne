@@ -133,6 +133,10 @@ func recordEvent(ctx context.Context, tx *sql.Tx, in model.Input) (model.Receipt
 	if err != nil {
 		return model.Receipt{}, fmt.Errorf("read captured event sequence: %w", err)
 	}
+	// Same transaction: an event is never visible without its observation.
+	if err := materializeObservation(ctx, tx, receipt.Sequence, in); err != nil {
+		return model.Receipt{}, err
+	}
 	return receipt, nil
 }
 

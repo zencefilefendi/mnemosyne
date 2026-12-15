@@ -32,6 +32,7 @@ Commands:
   timeline [OPTIONS]           Page metadata-only event stages at a stable watermark
   doctor                       Check DB integrity and adapter configuration
   backup NEW_FILE              Create a consistent, private SQLite snapshot
+  migrate                      Upgrade the database schema (backup in .mnemo/backups first)
   session end ID [EXIT_CODE]   Record an explicitly observed execution end
   version                      Print build version without opening state
   skill [analyst]              Print operator reference or explicitly invoked analyst skill
@@ -71,6 +72,7 @@ var commandUsage = map[string]string{
 	"attach":   "mnemo [--project DIR] [--json] attach pi|omp|codex|claude\nmnemo [--json] attach --global pi\nWith --global pi, install per-user auto-discovery; no project required. Otherwise merge project-local integration files, preserving unrelated hooks. Codex hooks need /hooks trust.\n" + piCaptureNotice,
 	"run":      "mnemo [--project DIR] run -- pi|omp|codex|claude [ARGS...]\nForward terminal streams and record an execution. Arguments after run --, including --help/-h, belong to the child. Codex exec --json uses native JSONL ingestion; other modes attach native hooks. A stream parse/write/stdout error does not disable subsequent recording; incomplete capture exits 1 after finalization. Child cwd is unchanged. Global --json is not supported here.\n" + piCaptureNotice,
 	"ingest":   "mnemo [--project DIR] [--json] ingest --harness NAME --session ID [--file PATH|-] [--source-session ID] [--cwd DIR] [--agent ID] [--parent-agent ID] [--source-event ID] [--type TYPE]\nCommit one JSON object. --file defaults to stdin. Session defaults to MNEMO_SESSION_ID. Unknown harnesses use the object's type or explicit --type. Receipt means committed.\n",
+	"migrate":  "mnemo [--project DIR] [--json] migrate\nUpgrade an older database schema in place. A standalone backup is written to .mnemo/backups first. Any writing command (ingest, hooks, run) performs the same upgrade; read-only commands refuse an old schema instead of changing it. Safe to repeat.\n",
 	"hook":     "mnemo [--project DIR] hook codex|claude\nInternal receiver: original native hook JSON on stdin. Claude Stop, SubagentStop, PreCompact and SessionEnd also store per-message token usage read from the transcript (no message content). Recorder failures never exit 2, which Claude Code would treat as a block. No stdout, including with global --json. Failures are stderr + nonzero.\n",
 	"sessions": "mnemo [--project DIR] [--json] sessions [--limit N] [--before SESSION_ID]\nRead-only; descending start time and ID. Default 50, maximum 10000. Continue with the last returned ID as exclusive --before. An unknown cursor returns exit 4.\n",
 	"show":     "mnemo [--project DIR] [--json] show SESSION_ID\nRead-only execution metadata, including observed exit code or unknown. An absent end means unknown, not success or failure.\n",

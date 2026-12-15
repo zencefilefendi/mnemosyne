@@ -46,10 +46,26 @@
 - [x] Fast mode, ABD bölgesi, web araması, priority tier, fallback kredisi: fiyatlanmıyor ama açıkça raporlanıyor
 - [ ] Genel adaptör spesifikasyonu (Gemini CLI, opencode…)
 
-### Faz 1 — Depolama ve ölçek
-- Sürümlü migration çerçevesi; göç öncesi otomatik `VACUUM INTO` yedeği
-- `actions` tablosunun ingest sırasında artımlı materyalizasyonu (watermark semantiği korunarak)
-- İndeksler + eylem girdileri üzerinde FTS5
+### Faz 1 — Depolama ve ölçek (1. kısım ✅)
+- [x] Profil: sorgu süresinin 2/3'ü geçici tabloların diske taşmasıydı → `temp_store=MEMORY`
+- [x] Şema v2: `action_observations` (gözlem yazma anında, aynı işlemde türetiliyor) + FTS5 trigram arama indeksi
+- [x] Sürümlü göç: ilk yazan süreç `.mnemo/backups/` altına yedek alıp v1→v2 yükseltiyor; okuyucular eski şemayı değiştirmiyor, `mnemo migrate`
+- [x] Sorgular önce aday kimlikleri indeksten seçiyor, yalnızca sayfadaki eylemleri birleştiriyor; kesin filtreler değişmedi
+- [x] Doğruluk: artımlı tablo = tek seferde yeniden kurulmuş tablo (denklik testi), 744 satırlık eylem test paketi değişmeden geçiyor
+- [x] Yazma maliyeti oturum boyutundan bağımsız (100 → 5.000 olay: 0,99 → 1,04 ms)
+
+| 100.000 olay | Önce | Sonra |
+|---|---|---|
+| Nadir arama | 6,4 s | 0,98 ms |
+| Yaygın arama (1/6 eşleşme) | 6,4 s | 96 ms |
+| İlk / derin / oturum sayfası | — | 3,8–4,4 ms |
+| Araç filtresi | — | 13 ms |
+
+Ölçüm: `MNEMO_BENCH_EVENTS=100000 go test -run '^$' -bench ActionSearchLarge ./internal/store`
+
+- [ ] Oturum özeti: 10.000 olaylık tek oturumda 640 ms (eylem sayımı 250, maliyet 130, olay taraması 130) → SQL içi toplama
+- [ ] Maliyet projeksiyonunun da yazma anında türetilmesi
+- [ ] 1M olay ölçümü
 
 ### Faz 2 — Kayıpsız, bloklamayan ingest
 - Proje başına `mnemo` daemon (Unix socket), grup commit

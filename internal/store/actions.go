@@ -21,7 +21,7 @@ import (
 // Turn markers are included in the window, but never become actions themselves.
 // JSON -> extracts JSON text rather than SQL scalars, retaining booleans, null,
 // and numeric spelling without a lossy json_extract/json_quote round trip.
-func actionProjection(scope string) string {
+func actionLiveKeyed(scope string) string {
 	return `WITH native AS (
  SELECT sequence, id, received_at, session_id, harness, source_session_id,
  source_timestamp, agent_id, parent_agent_id, turn_id, tool_call_id, tool_name, type,
@@ -107,7 +107,32 @@ func actionProjection(scope string) string {
  CASE WHEN channel = 'codex_stream' THEN json_array(turn_generation,CASE WHEN turn_generation = 0 THEN turn_id ELSE '' END) ELSE '' END,
  call_id,CASE WHEN call_id = '' THEN sequence ELSE 0 END) AS identity
  FROM observations
-), grouped AS (
+)`
+}
+
+// actionKeyedColumns are the materialized observation columns, in keyed order.
+const actionKeyedColumns = `sequence, id, received_at, session_id, harness, source_session_id, source_timestamp,
+ agent_id, parent_agent_id, channel, type, call_id, tool, stage, input_json, input_priority,
+ tool_error, exit_code, duration_ms, approved, identity`
+
+// actionProjection correlates stored observations. Filters apply to the
+// action_observations table (session_id, agent_id, sequence, identity) and
+// must only remove whole identities or bound sequence, as live scopes did.
+// Event metadata is read from events, the single source of truth; the
+// observation row supplies only what was derived from the payload.
+func actionProjection(filter string) string {
+	// MATERIALIZED: the live projection's window functions forced this; without
+	// it SQLite inlines keyed into each of the seven stage joins (measured 15x
+	// slower at 1k events, quadratic beyond).
+	return `WITH keyed AS MATERIALIZED (
+ SELECT o.sequence, o.id, e.received_at, o.session_id, o.harness, o.source_session_id, e.source_timestamp,
+ o.agent_id, o.parent_agent_id, o.channel, o.type, o.call_id, o.tool, o.stage, o.input_json, o.input_priority,
+ o.tool_error, o.exit_code, o.duration_ms, o.approved, o.identity
+ FROM action_observations o JOIN events e ON e.sequence = o.sequence WHERE 1 = 1` + filter + `
+)` + actionTailSQL
+}
+
+const actionTailSQL = `, grouped AS (
  SELECT identity, min(sequence) AS anchor,
  min(CASE WHEN stage = 'proposal' THEN sequence END) AS proposal,
  min(CASE WHEN stage = 'start' THEN sequence END) AS start,
@@ -121,7 +146,6 @@ func actionProjection(scope string) string {
  row_number() OVER (PARTITION BY identity ORDER BY input_priority DESC, sequence) AS preference
  FROM keyed WHERE input_json IS NOT NULL
 )`
-}
 
 // A bounded observation contains no producer payload, context, or result body.
 type actionObservation struct {
@@ -310,59 +334,130 @@ func (s *Store) Actions(ctx context.Context, q model.ActionQuery) ([]model.Actio
 			return nil, fmt.Errorf("look up action session: %w", err)
 		}
 	}
-	// Session and agent are identity partitions. Apply the inclusive boundary
-	// before lifecycle windows too; cursors and effective-tool filters go after grouping.
-	scope := ""
-	args := make([]any, 0, 7)
-	for _, filter := range []struct{ column, value string }{{"session_id", q.SessionID}, {"agent_id", q.AgentID}} {
-		if filter.value != "" {
-			scope += " AND " + filter.column + " = ?"
-			args = append(args, filter.value)
+	// Session and agent are identity partitions, so candidates are chosen per
+	// identity first: anchors (first observations) in sequence order, narrowed
+	// by indexed supersets of the exact filters. Only those identities are then
+	// correlated, with the original exact filters applied unchanged.
+	filter := ""
+	filterArgs := make([]any, 0, 3)
+	for _, f := range []struct{ column, value string }{{"session_id", q.SessionID}, {"agent_id", q.AgentID}} {
+		if f.value != "" {
+			filter += " AND c." + f.column + " = ?"
+			filterArgs = append(filterArgs, f.value)
 		}
 	}
+	bound := ""
+	var boundArgs []any
 	if q.ThroughSequence > 0 {
-		scope += " AND sequence <= ?"
-		args = append(args, q.ThroughSequence)
+		bound = " AND x.sequence <= ?"
+		boundArgs = []any{q.ThroughSequence}
 	}
-	query := actionProjection(scope) + actionSelectSQL + " WHERE a.sequence > ?"
-	args = append(args, q.After)
+	narrow := ""
+	var narrowArgs []any
+	if q.ToolName != "" {
+		narrow += " AND EXISTS (SELECT 1 FROM action_observations x WHERE x.identity = c.identity AND x.tool = ?" + bound + ")"
+		narrowArgs = append(append(narrowArgs, q.ToolName), boundArgs...)
+	}
+	// Indexed text prefilter: the effective input is one of the identity's
+	// observation inputs, and search_text holds each of their folded values.
+	for _, needle := range []string{strings.ToLower(q.Search), strings.ToLower(q.Command)} {
+		if needle == "" {
+			continue
+		}
+		if utf8.RuneCountInString(needle) >= 3 {
+			// Uncorrelated: the full-text query runs once, not per candidate.
+			narrow += " AND c.identity IN (SELECT x.identity FROM action_observations x WHERE x.sequence IN (SELECT rowid FROM action_search WHERE action_search MATCH ?)" + bound + ")"
+			narrowArgs = append(append(narrowArgs, `"`+strings.ReplaceAll(needle, `"`, `""`)+`"`), boundArgs...)
+		} else {
+			narrow += " AND EXISTS (SELECT 1 FROM action_observations x WHERE x.identity = c.identity" + bound + " AND instr(x.search_text, ?) > 0)"
+			narrowArgs = append(append(narrowArgs, boundArgs...), needle)
+		}
+	}
+	batch := q.Limit
+	if q.Search != "" || q.Command != "" || q.ToolName != "" {
+		batch = max(q.Limit, 256) // Exact filters may still reject candidates.
+	}
+	candidateSQL := "SELECT c.identity, c.sequence FROM action_observations c WHERE c.anchor = 1 AND c.sequence > ?"
+	if q.ThroughSequence > 0 {
+		candidateSQL += " AND c.sequence <= ?"
+	}
+	candidateSQL += filter + narrow + " ORDER BY c.sequence LIMIT ?"
+	scope := " AND o.identity IN (SELECT value FROM json_each(?))"
+	if q.ThroughSequence > 0 {
+		scope += " AND o.sequence <= ?"
+	}
+	query := actionProjection(scope) + actionSelectSQL + " WHERE 1 = 1"
+	exact := []any{}
 	if q.ToolName != "" {
 		query += " AND coalesce(nullif(st.tool,''),nullif(p.tool,''),nullif(r.tool,''),a.tool) = ?"
-		args = append(args, q.ToolName)
+		exact = append(exact, q.ToolName)
 	}
 	if q.Command != "" {
 		query += ` AND json_type(i.input_json,'$.command') = 'text' AND json_extract(i.input_json,'$.command') = ?`
-		args = append(args, q.Command)
+		exact = append(exact, q.Command)
 	}
 	query += " ORDER BY a.sequence"
-	// Searching streams only the selected canonical inputs, keeping one row
-	// plus the requested page in memory. Go's Unicode folding is not SQLite's
-	// ASCII-only lower(); wildcard characters have no special interpretation.
-	if q.Search == "" {
-		query += " LIMIT ?"
-		args = append(args, q.Limit)
-	}
-	rows, err := tx.QueryContext(ctx, query, args...)
-	if err != nil {
-		return nil, fmt.Errorf("project actions: %w", err)
-	}
-	defer rows.Close()
 	actions := make([]model.Action, 0)
-	for rows.Next() {
-		action, err := scanAction(rows)
+	after := q.After
+	for len(actions) < q.Limit {
+		args := []any{after}
+		if q.ThroughSequence > 0 {
+			args = append(args, q.ThroughSequence)
+		}
+		args = append(append(append(args, filterArgs...), narrowArgs...), batch)
+		rows, err := tx.QueryContext(ctx, candidateSQL, args...)
 		if err != nil {
-			return nil, fmt.Errorf("read action: %w", err)
+			return nil, fmt.Errorf("select action candidates: %w", err)
 		}
-		if q.Search != "" && !actionInputMatches(action.input, q.Search) {
-			continue
+		identities := []string{}
+		for rows.Next() {
+			var identity string
+			if err := rows.Scan(&identity, &after); err != nil {
+				rows.Close()
+				return nil, fmt.Errorf("read action candidate: %w", err)
+			}
+			identities = append(identities, identity)
 		}
-		actions = append(actions, action.Action)
-		if len(actions) == q.Limit {
+		if err := errors.Join(rows.Err(), rows.Close()); err != nil {
+			return nil, fmt.Errorf("finish action candidates: %w", err)
+		}
+		if len(identities) == 0 {
 			break
 		}
-	}
-	if err := rows.Err(); err != nil {
-		return nil, fmt.Errorf("finish actions: %w", err)
+		encoded, _ := json.Marshal(identities)
+		args = []any{string(encoded)}
+		if q.ThroughSequence > 0 {
+			args = append(args, q.ThroughSequence)
+		}
+		// Searching streams only the selected canonical inputs. Go's Unicode
+		// folding is not SQLite's ASCII-only lower(); wildcard characters have
+		// no special interpretation.
+		if err := func() error {
+			rows, err := tx.QueryContext(ctx, query, append(args, exact...)...)
+			if err != nil {
+				return fmt.Errorf("project actions: %w", err)
+			}
+			defer rows.Close()
+			for rows.Next() && len(actions) < q.Limit {
+				action, err := scanAction(rows)
+				if err != nil {
+					return fmt.Errorf("read action: %w", err)
+				}
+				if q.Search != "" && !actionInputMatches(action.input, q.Search) {
+					continue
+				}
+				actions = append(actions, action.Action)
+			}
+			if err := rows.Err(); err != nil {
+				return fmt.Errorf("finish actions: %w", err)
+			}
+			return nil
+		}(); err != nil {
+			return nil, err
+		}
+		if len(identities) < batch {
+			break
+		}
 	}
 	return actions, nil
 }
@@ -433,11 +528,11 @@ func (s *Store) Action(ctx context.Context, id string, opts model.ActionOptions)
 	if err != nil {
 		return model.ActionDetail{}, fmt.Errorf("look up action scope: %w", err)
 	}
-	scope := " AND session_id = ? AND harness = ? AND source_session_id = ? AND agent_id = ?"
+	scope := " AND o.session_id = ? AND o.harness = ? AND o.source_session_id = ? AND o.agent_id = ?"
 	args := make([]any, 0, 6)
 	args = append(args, sessionID, harness, sourceSessionID, agentID)
 	if opts.ThroughSequence > 0 {
-		scope += " AND sequence <= ?"
+		scope += " AND o.sequence <= ?"
 		args = append(args, opts.ThroughSequence)
 	}
 	args = append(args, id)

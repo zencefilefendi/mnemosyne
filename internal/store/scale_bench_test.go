@@ -2,6 +2,8 @@ package store_test
 
 import (
 	"fmt"
+	"os"
+	"strconv"
 	"testing"
 
 	"github.com/zencefilefendi/mnemosyne/internal/model"
@@ -42,6 +44,77 @@ func BenchmarkQueriesAtScale(b *testing.B) {
 					}
 				}
 			})
+		})
+	}
+}
+
+// Ingest cost must not grow with the size of the session it appends to.
+func BenchmarkRecordIntoLargeSession(b *testing.B) {
+	for _, size := range []int{100, 5000} {
+		b.Run(fmt.Sprint(size), func(b *testing.B) {
+			ctx, _, s := project(b)
+			in := model.Input{SessionID: "bench", Harness: "pi", AdapterVersion: "1", Type: "tool_execution_start", ToolName: "bash",
+				Payload: []byte(`{"type":"tool_execution_start","toolName":"bash","args":{"command":"ls"}}`)}
+			for i := range size {
+				in.ToolCallID = fmt.Sprint("seed-", i)
+				if _, err := s.Record(ctx, in); err != nil {
+					b.Fatal(err)
+				}
+			}
+			n := 0
+			for b.Loop() {
+				n++
+				in.ToolCallID = fmt.Sprint("loop-", n)
+				if _, err := s.Record(ctx, in); err != nil {
+					b.Fatal(err)
+				}
+			}
+		})
+	}
+}
+
+// BenchmarkActionSearchLarge measures search on a large multi-session log.
+// Seeding takes minutes, so it runs only with MNEMO_BENCH_EVENTS set, e.g.
+// MNEMO_BENCH_EVENTS=100000 go test -run '^$' -bench ActionSearchLarge ./internal/store
+func BenchmarkActionSearchLarge(b *testing.B) {
+	total, _ := strconv.Atoi(os.Getenv("MNEMO_BENCH_EVENTS"))
+	if total == 0 {
+		b.Skip("set MNEMO_BENCH_EVENTS")
+	}
+	ctx, _, s := project(b)
+	commands := []string{"ls -la", "go test ./...", "git status", "python3 -c 'print(1)'", "cat README.md", "rg TODO"}
+	for i := range total / 2 {
+		session := fmt.Sprint("session-", i/2000)
+		call := fmt.Sprint("call-", i)
+		command := fmt.Sprintf("%s #%d", commands[i%len(commands)], i)
+		start := model.Input{SessionID: session, Harness: "claude", AdapterVersion: "1", Type: "PreToolUse", ToolCallID: call, ToolName: "Bash",
+			Payload: []byte(fmt.Sprintf(`{"hook_event_name":"PreToolUse","tool_use_id":%q,"tool_name":"Bash","tool_input":{"command":%q}}`, call, command))}
+		end := start
+		end.Type = "PostToolUse"
+		end.Payload = []byte(fmt.Sprintf(`{"hook_event_name":"PostToolUse","tool_use_id":%q,"tool_name":"Bash","tool_input":{"command":%q},"tool_response":{"stdout":"ok"}}`, call, command))
+		for _, in := range []model.Input{start, end} {
+			if _, err := s.Record(ctx, in); err != nil {
+				b.Fatal(err)
+			}
+		}
+	}
+	for _, c := range []struct {
+		name string
+		q    model.ActionQuery
+	}{
+		{"rare_search", model.ActionQuery{Search: "#4242", Limit: 5}},
+		{"common_search", model.ActionQuery{Search: "python3 -c", Limit: 50}},
+		{"first_page", model.ActionQuery{Limit: 50}},
+		{"deep_page", model.ActionQuery{After: int64(total) - 200, Limit: 50}},
+		{"tool_filter", model.ActionQuery{ToolName: "Bash", Limit: 50}},
+		{"session_page", model.ActionQuery{SessionID: "session-7", Limit: 50}},
+	} {
+		b.Run(c.name, func(b *testing.B) {
+			for b.Loop() {
+				if _, err := s.Actions(ctx, c.q); err != nil {
+					b.Fatal(err)
+				}
+			}
 		})
 	}
 }
