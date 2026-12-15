@@ -37,7 +37,11 @@ type AnomalyReport struct {
 // another as a mean and standard deviation would. When over half the values
 // are equal (MAD = 0) it falls back to the mean absolute deviation
 // (scaled by 1.2533, its ratio to σ under normality).
-func robustZ(values []float64) []float64 {
+//
+// The score is scale-free, so differences far below what matters (seconds
+// between sub-minute runs) would look extreme: the spread used never drops
+// below minScale, the smallest difference worth a unit of z.
+func robustZ(values []float64, minScale float64) []float64 {
 	n := len(values)
 	z := make([]float64, n)
 	if n == 0 {
@@ -52,23 +56,21 @@ func robustZ(values []float64) []float64 {
 	}
 	sortedDev := append([]float64(nil), dev...)
 	sort.Float64s(sortedDev)
-	mad := median(sortedDev)
-	if mad > 0 {
-		for i, v := range values {
-			z[i] = 0.6745 * (v - med) / mad
+	// σ estimates: MAD/0.6745, else 1.2533 × mean absolute deviation.
+	scale := median(sortedDev) / 0.6745
+	if scale == 0 {
+		mean := 0.0
+		for _, d := range dev {
+			mean += d
 		}
-		return z
+		scale = 1.2533 * mean / float64(n)
 	}
-	mean := 0.0
-	for _, d := range dev {
-		mean += d
-	}
-	mean /= float64(n)
-	if mean == 0 {
+	scale = math.Max(scale, minScale)
+	if scale == 0 {
 		return z
 	}
 	for i, v := range values {
-		z[i] = (v - med) / (1.2533 * mean)
+		z[i] = (v - med) / scale
 	}
 	return z
 }
@@ -148,6 +150,9 @@ func Anomalies(actions []Action, threshold float64) AnomalyReport {
 		return ordered[i].id < ordered[j].id
 	})
 	features := []string{"actions", "failure_rate", "distinct_families", "novel_families", "distinct_targets", "novel_targets", "duration_minutes"}
+	// The smallest difference that is worth one unit of z, per feature.
+	minScale := map[string]float64{"actions": 1, "failure_rate": 0.05, "distinct_families": 1, "novel_families": 1,
+		"distinct_targets": 1, "novel_targets": 1, "duration_minutes": 1}
 	report := AnomalyReport{Threshold: threshold, Sufficient: len(ordered) >= MinAnomalySessions, Sessions: []SessionAnomaly{}}
 	seenFamilies, seenTargets := map[string]bool{}, map[string]bool{}
 	values := map[string][]float64{}
@@ -188,7 +193,7 @@ func Anomalies(actions []Action, threshold float64) AnomalyReport {
 	}
 	if report.Sufficient {
 		for _, name := range features {
-			z := robustZ(values[name])
+			z := robustZ(values[name], minScale[name])
 			sorted := append([]float64(nil), values[name]...)
 			sort.Float64s(sorted)
 			med := median(sorted)

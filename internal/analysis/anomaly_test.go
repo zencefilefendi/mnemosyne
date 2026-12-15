@@ -11,7 +11,7 @@ func TestRobustZResistsOutliers(t *testing.T) {
 	// Two extreme values: a mean/σ z-score lets each mask the other;
 	// the median and MAD do not.
 	values := []float64{10, 11, 9, 10, 12, 10, 11, 9, 200, 220}
-	z := robustZ(values)
+	z := robustZ(values, 0)
 	if math.Abs(z[8]) < 3.5 || math.Abs(z[9]) < 3.5 {
 		t.Fatalf("outliers not flagged: %v", z)
 	}
@@ -21,11 +21,15 @@ func TestRobustZResistsOutliers(t *testing.T) {
 		}
 	}
 	// MAD = 0 (most values equal) falls back to the mean absolute deviation.
-	if z := robustZ([]float64{0, 0, 0, 0, 0, 0, 5}); z[6] < 3.5 || z[0] != 0 {
+	if z := robustZ([]float64{0, 0, 0, 0, 0, 0, 5}, 0); z[6] < 3.5 || z[0] != 0 {
 		t.Fatalf("MAD-zero fallback: %v", z)
 	}
-	if z := robustZ([]float64{4, 4, 4}); z[0] != 0 || z[2] != 0 {
+	if z := robustZ([]float64{4, 4, 4}, 1); z[0] != 0 || z[2] != 0 {
 		t.Fatalf("constant feature: %v", z)
+	}
+	// Seconds between sub-minute runs are not an anomaly in minutes.
+	if z := robustZ([]float64{0.001, 0.002, 0.001, 0.0015, 0.001, 0.02}, 1); math.Abs(z[5]) >= 3.5 {
+		t.Fatalf("noise below the feature's scale flagged: %v", z)
 	}
 }
 
@@ -58,7 +62,8 @@ func TestAnomaliesFlagTheUnusualSessionAndNewHosts(t *testing.T) {
 	for _, f := range top.Flags {
 		flagged[f.Feature] = true
 	}
-	if !flagged["failure_rate"] || !flagged["novel_targets"] {
+	// A single new host is novelty (always listed), not a statistical outlier.
+	if !flagged["failure_rate"] || flagged["duration_minutes"] {
 		t.Fatalf("flags: %+v", top.Flags)
 	}
 	for _, s := range report.Sessions[1:] {

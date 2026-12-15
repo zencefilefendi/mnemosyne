@@ -110,7 +110,7 @@ func TestUIPageNonceAndAPI(t *testing.T) {
 		t.Fatalf("sessions: %s", body)
 	}
 	id := sessions[0].ID
-	for _, path := range []string{"/api/project", "/api/sessions/" + id + "/summary", "/api/sessions/" + id + "/timeline", "/api/actions?search=curl", "/api/loops", "/api/patterns", "/api/targets", "/api/verify"} {
+	for _, path := range []string{"/api/project", "/api/sessions/" + id + "/summary", "/api/sessions/" + id + "/timeline", "/api/actions?search=curl", "/api/loops", "/api/patterns", "/api/errors", "/api/anomalies", "/api/targets", "/api/verify"} {
 		res, body := get(t, ts.URL+path, "", server.Token())
 		if res.StatusCode != 200 || res.Header.Get("Content-Type") != "application/json" {
 			t.Fatalf("%s: %d %s", path, res.StatusCode, body)
@@ -123,6 +123,16 @@ func TestUIPageNonceAndAPI(t *testing.T) {
 	_, body = get(t, ts.URL+"/api/targets", "", server.Token())
 	if !strings.Contains(body, "api.target.com") {
 		t.Fatalf("targets: %s", body)
+	}
+	// The failure's error text ("boom") is one root cause; the curl host is
+	// new for the only execution, so it is listed even without statistics.
+	_, body = get(t, ts.URL+"/api/errors", "", server.Token())
+	if !strings.Contains(body, `"template":"boom"`) || !strings.Contains(body, `"failures":1`) {
+		t.Fatalf("errors: %s", body)
+	}
+	_, body = get(t, ts.URL+"/api/anomalies", "", server.Token())
+	if !strings.Contains(body, `"enough_sessions_for_statistics":false`) {
+		t.Fatalf("anomalies: %s", body)
 	}
 	if res, _ := get(t, ts.URL+"/api/sessions/missing/summary", "", server.Token()); res.StatusCode != 404 {
 		t.Fatalf("missing session: %d", res.StatusCode)

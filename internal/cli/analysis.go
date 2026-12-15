@@ -279,7 +279,7 @@ func (a *App) errorsCmd(ctx context.Context, args []string) error {
 	var b strings.Builder
 	fmt.Fprintf(&b, "%d root causes behind %d failures with captured errors (through=%d)\n", len(all), failures, bound)
 	for i, c := range shown {
-		fmt.Fprintf(&b, "\n%d. %d× in %d sessions via %s\n   %s\n   e.g. %s\n   evidence: %s\n", i+1, c.Count, c.Sessions,
+		fmt.Fprintf(&b, "\n%d. %d× in %s via %s\n   %s\n   e.g. %s\n   evidence: %s\n", i+1, c.Count, plural(c.Sessions, "session"),
 			terminalText(strings.Join(c.Families, ", "), false), terminalText(c.Template, false), terminalText(c.Sample, false), strings.Join(c.Examples, " "))
 	}
 	return a.print(map[string]any{"through_sequence": bound, "failures": failures, "clusters": shown, "total": len(all)}, b.String())
@@ -326,4 +326,11 @@ func (a *App) anomalies(ctx context.Context, args []string) error {
 		b.WriteString("Nothing unusual.\n")
 	}
 	return a.print(map[string]any{"through_sequence": bound, "report": r}, b.String())
+}
+
+func plural(n int, noun string) string {
+	if n == 1 {
+		return "1 " + noun
+	}
+	return fmt.Sprintf("%d %ss", n, noun)
 }

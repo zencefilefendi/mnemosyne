@@ -89,6 +89,8 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/actions/{id}", s.api(s.action))
 	mux.HandleFunc("GET /api/loops", s.api(s.loops))
 	mux.HandleFunc("GET /api/patterns", s.api(s.patterns))
+	mux.HandleFunc("GET /api/errors", s.api(s.errors))
+	mux.HandleFunc("GET /api/anomalies", s.api(s.anomalies))
 	mux.HandleFunc("GET /api/targets", s.api(s.targets))
 	mux.HandleFunc("GET /api/verify", s.api(s.verify))
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -257,12 +259,36 @@ func (s *Server) patterns(ctx context.Context, st *store.Store, r *http.Request)
 	if err != nil {
 		return nil, err
 	}
-	exclude := map[string]bool{"ToolSearch": true, "TodoWrite": true, "TodoRead": true}
+	// The CLI's defaults: planning plumbing and inspection primitives are
+	// not workflow steps; steps may be interleaved with up to 3 others.
+	exclude := map[string]bool{"ToolSearch": true, "TodoWrite": true, "TodoRead": true, "mcp__ccd_turn__update_plan": true}
 	for _, family := range analysis.Primitives {
 		exclude[family] = true
 	}
-	all := analysis.Patterns(actions, 2, 5, 2, analysis.PatternOptions{ByFamily: true, Exclude: exclude})
+	all := analysis.Patterns(actions, 2, 5, 2, analysis.PatternOptions{ByFamily: true, Exclude: exclude, MaxGap: 3})
 	return map[string]any{"through_sequence": through, "actions": len(actions), "patterns": all[:min(len(all), 50)], "total": len(all)}, nil
+}
+
+func (s *Server) errors(ctx context.Context, st *store.Store, r *http.Request) (any, error) {
+	actions, through, err := s.analysisInput(ctx, st, r)
+	if err != nil {
+		return nil, err
+	}
+	all := analysis.Errors(actions)
+	failures := 0
+	for _, c := range all {
+		failures += c.Count
+	}
+	return map[string]any{"through_sequence": through, "failures": failures, "clusters": all[:min(len(all), 50)], "total": len(all)}, nil
+}
+
+func (s *Server) anomalies(ctx context.Context, st *store.Store, r *http.Request) (any, error) {
+	// Anomalies compare executions with each other: always the whole project.
+	actions, through, err := st.AnalysisActions(ctx, nil, 0)
+	if err != nil {
+		return nil, err
+	}
+	return map[string]any{"through_sequence": through, "report": analysis.Anomalies(actions, 3.5)}, nil
 }
 
 func (s *Server) targets(ctx context.Context, st *store.Store, r *http.Request) (any, error) {

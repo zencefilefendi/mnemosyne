@@ -121,9 +121,9 @@ async function loadSessions() {
   if (!state.rendered && state.session) { state.rendered = true; render(); } // deep link from #s=
 }
 
-const tabs = [["overview", "Overview"], ["timeline", "Timeline"], ["actions", "Actions"], ["loops", "Struggles"], ["patterns", "Patterns"], ["targets", "Targets"]];
+const tabs = [["overview", "Overview"], ["timeline", "Timeline"], ["actions", "Actions"], ["loops", "Struggles"], ["patterns", "Patterns"], ["errors", "Errors"], ["anomalies", "Anomalies"], ["targets", "Targets"]];
 function navBar() {
-  const scoped = ["loops", "patterns", "targets", "actions"].includes(state.tab);
+  const scoped = ["loops", "patterns", "errors", "targets", "actions"].includes(state.tab);
   return el("nav", {}, tabs.map(([k, label]) => el("button", { class: state.tab === k ? "active" : "", onclick: () => { state.tab = k; render(); } }, label)),
     scoped ? el("label", { class: "scope" }, el("input", { type: "checkbox", ...(state.scopeAll ? { checked: "" } : {}), onchange: (e) => { state.scopeAll = e.target.checked; render(); } }), " all sessions") : null);
 }
@@ -206,6 +206,32 @@ const views = {
         el("div", { class: "dim" }, `${p.sessions} sessions · ${p.occurrences} occurrences`),
         el("div", { class: "steps" }, p.signatures.map((s) => el("div", {}, "→ ", s))),
         p.example_previews && p.example_previews[0] ? el("div", { class: "mono dim", style: "margin-top:6px" }, "e.g. ", p.example_previews[0]) : null)));
+  },
+  async errors() {
+    const r = await api("/api/errors?" + sessionQuery());
+    r.clusters = r.clusters || [];
+    if (!r.clusters.length) return el("div", { class: "empty" }, "No failures with captured error text.");
+    return el("div", {}, el("div", { class: "dim" }, `${r.total} root causes behind ${r.failures} failures (error templates, MinHash LSH, Jaccard ≥ 0.6).`),
+      r.clusters.map((c) => el("div", { class: "block" },
+        el("div", {}, el("b", {}, `${c.count}×`), el("span", { class: "dim" }, `  in ${c.sessions} session${c.sessions === 1 ? "" : "s"} via ${(c.families || []).join(", ")}`)),
+        el("div", { class: "mono", style: "margin-top:4px" }, c.template),
+        el("div", { class: "mono dim", style: "margin-top:4px" }, "e.g. ", c.sample),
+        el("div", { class: "steps" }, (c.example_action_ids || []).map((id) => el("div", { class: "bad", style: "cursor:pointer", onclick: () => openAction(id) }, "✗ ", id))))));
+  },
+  async anomalies() {
+    const r = (await api("/api/anomalies")).report;
+    const unusual = (r.sessions || []).filter((s) => (s.flags || []).length || (s.novel_targets || []).length);
+    const head = el("div", { class: "dim" }, `${(r.sessions || []).length} executions compared by robust z-score 0.6745·(x−median)/MAD; |z| ≥ ${r.threshold} is flagged.` +
+      (r.enough_sessions_for_statistics ? "" : " Fewer than 5 executions: only novelty is reported."));
+    if (!unusual.length) return el("div", {}, head, el("div", { class: "empty" }, "Nothing unusual."));
+    return el("div", {}, head, unusual.map((s) => el("div", { class: "block" },
+      el("div", { style: "cursor:pointer", onclick: () => { state.session = s.session_id; state.tab = "overview"; render(); loadSessions(); } },
+        el("b", { class: "mono" }, short(s.session_id)), el("span", { class: "dim" }, `  started ${time(s.start)} · score ${s.score.toFixed(1)}`)),
+      (s.flags || []).length ? el("table", {}, el("tbody", {}, s.flags.map((f) => el("tr", {},
+        el("td", { class: "mono" }, f.feature), el("td", {}, String(Math.round(f.value * 100) / 100)),
+        el("td", { class: "dim" }, `median ${Math.round(f.median * 100) / 100}`), el("td", { class: f.robust_z > 0 ? "warn" : "dim" }, `z ${f.robust_z > 0 ? "+" : ""}${f.robust_z}`))))) : null,
+      (s.novel_targets || []).length ? el("div", { class: "warn", style: "margin-top:4px" }, "⚠ new hosts never contacted before: ", s.novel_targets.join(", ")) : null,
+      (s.novel_families || []).length ? el("div", { class: "dim", style: "margin-top:4px" }, "new kinds of action: ", s.novel_families.join(", ")) : null)));
   },
   async targets() {
     const r = await api("/api/targets?" + sessionQuery());
