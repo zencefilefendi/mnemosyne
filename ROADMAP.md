@@ -70,10 +70,23 @@
   (kullanım taşıyan olaylar + ayrıştırılamayan olaylar). Yük doğrulamasını önbelleğe almak tek başına yalnızca %21 kazandırıyor (ölçüldü), bu yüzden ayrı şema sürümüne değmez.
 - [ ] 1M olay ölçümü
 
-### Faz 2 — Kayıpsız, bloklamayan ingest
-- Proje başına `mnemo` daemon (Unix socket), grup commit
-- Adaptörlerde fire-and-forget + daemon yoksa append-only yerel kuyruk (spool) ve yeniden oynatma
-- Hata enjeksiyonu testleri (kill -9, ENOSPC, yarım yazım)
+### Faz 2 — Kayıpsız, bloklamayan ingest ✅ (Claude Code + Codex)
+Ölçüm önce: hook gecikmesinin çoğu SQLite değil süreç başlatmaydı (boş Go 8,7 ms; mnemo +7 ms,
+bunun 5,3 ms'si modernc libc'nin netdb init'i). Kabukla spool 33 ms tuttu (her harici süreç ~7 ms), elendi.
+- [x] `mnemo-hook`: SQLite bağlamayan ikili; fsync + atomik rename + dizin fsync ile spool, sonra çıkış (0/1, stdout yok)
+- [x] `mnemo drain`: flock ile tek aktarıcı, alınma sırasıyla, `spool_receipts` (şema v3) ile tam-bir-kez; yorumlanamayanlar `spool/failed/` + sebep
+- [x] Kayıt zamanı = hook anı (aktarım anı değil); oturum başlangıç/bitişi de
+- [x] `mnemo run` bitiş kaydından önce kuyruğun boşalmasını bekler; `doctor` birikimi gösterir
+- [x] Testler: veritabanı kilitliyken 60 eşzamanlı hook + aktarıcılara tekrarlı SIGKILL → her olay tam bir kez (5/5 tekrar);
+  commit sonrası/silme öncesi çökme; zehirli dosya karantinası; kilit sahibi ölünce kilidin bırakılması
+
+| Gerçek hook komutu (80 çağrı) | Medyan | p90 | p99 |
+|---|---|---|---|
+| Eski: sh + mnemo hook | 34,7 ms | 50,9 ms | 58,7 ms |
+| Yeni: sh + mnemo-hook | 25,9 ms | 29,1 ms | 30,3 ms |
+
+- [ ] Pi/omp TS eklentileri hâlâ `spawnSync mnemo ingest` kullanıyor → doğrudan spool dosyası yazsınlar (süreç başlatmadan)
+- [ ] Spool için disk-dolu (ENOSPC) hata enjeksiyonu testi
 
 ### Faz 4 — Güvenlik ve kanıt bütünlüğü
 - Maskeleme motoru (kural + entropi + bilinen anahtar formatları), `.mnemo/policy.toml`
@@ -95,4 +108,4 @@
 - goreleaser, imzalı binary, SBOM, Homebrew tap, tekrarlanabilir build
 - Paket başına ≥ %85 kapsama
 
-Uygulama sırası: 0 → 3 → 1 → 2 → 4 → 5 → 6 → 7
+Uygulama sırası: 0 → 3 → 1 → 2 → 4 → 5 → 6 → 7 (0, 3, 2 tamam; 1 büyük ölçüde)

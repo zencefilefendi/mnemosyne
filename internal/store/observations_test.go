@@ -147,7 +147,7 @@ VALUES (?, '2026-01-01T00:00:00Z', ?, ?, '', '', '1', ?, '', '', '', '', '', ?, 
 	}
 	defer s.Close()
 	var version int
-	if err := s.db.QueryRowContext(ctx, "PRAGMA user_version").Scan(&version); err != nil || version != 2 {
+	if err := s.db.QueryRowContext(ctx, "PRAGMA user_version").Scan(&version); err != nil || version != schemaVersion {
 		t.Fatalf("version %d: %v", version, err)
 	}
 	backups, _ := filepath.Glob(filepath.Join(dir, "backups", "events-schema1-*.sqlite"))

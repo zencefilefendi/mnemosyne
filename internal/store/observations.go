@@ -209,7 +209,31 @@ func rebuildObservations(ctx context.Context, tx *sql.Tx) error {
 	}
 }
 
-// migrate upgrades schema 1 in place after writing a standalone backup next to
+// Schema 3 records which spool files have been committed, in the same
+// transaction as their event, so a drainer that crashes between commit and
+// unlinking the file never ingests it twice.
+const schemaV3 = `
+CREATE TABLE spool_receipts (
+ name TEXT PRIMARY KEY,
+ sequence INTEGER NOT NULL REFERENCES events(sequence)
+);
+`
+
+// migrations[v] upgrades schema v to v+1 inside the migration transaction.
+var migrations = map[int]func(context.Context, *sql.Tx) error{
+	1: func(ctx context.Context, tx *sql.Tx) error {
+		if _, err := tx.ExecContext(ctx, schemaV2); err != nil {
+			return err
+		}
+		return rebuildObservations(ctx, tx)
+	},
+	2: func(ctx context.Context, tx *sql.Tx) error {
+		_, err := tx.ExecContext(ctx, schemaV3)
+		return err
+	},
+}
+
+// migrate upgrades an older schema in place after writing a standalone backup next to
 // the database. Concurrent openers serialize on the immediate transaction and
 // re-check the version, so exactly one of them performs the upgrade.
 func (s *Store) migrate(ctx context.Context) error {
@@ -220,14 +244,14 @@ func (s *Store) migrate(ctx context.Context) error {
 	if version == schemaVersion {
 		return nil
 	}
-	if version != 1 {
+	if version < 1 || version > schemaVersion {
 		return fmt.Errorf("unsupported database schema version %d: %w", version, model.ErrInvalid)
 	}
 	dir := filepath.Join(s.root, ".mnemo", "backups")
 	if err := os.MkdirAll(dir, 0700); err != nil {
 		return fmt.Errorf("create backup directory: %w", err)
 	}
-	backup := filepath.Join(dir, "events-schema1-"+time.Now().UTC().Format("20060102T150405.000000000Z")+".sqlite")
+	backup := filepath.Join(dir, fmt.Sprintf("events-schema%d-", version)+time.Now().UTC().Format("20060102T150405.000000000Z")+".sqlite")
 	if err := s.Backup(ctx, backup); err != nil {
 		return fmt.Errorf("back up before migration: %w", err)
 	}
@@ -243,11 +267,10 @@ func (s *Store) migrate(ctx context.Context) error {
 		os.Remove(backup) // Another process migrated while this one backed up.
 		return nil
 	}
-	if _, err := tx.ExecContext(ctx, schemaV2); err != nil {
-		return fmt.Errorf("create schema 2: %w", err)
-	}
-	if err := rebuildObservations(ctx, tx); err != nil {
-		return err
+	for ; version < schemaVersion; version++ {
+		if err := migrations[version](ctx, tx); err != nil {
+			return fmt.Errorf("migrate schema %d to %d: %w", version, version+1, err)
+		}
 	}
 	if _, err := tx.ExecContext(ctx, fmt.Sprintf("PRAGMA user_version = %d", schemaVersion)); err != nil {
 		return fmt.Errorf("set schema version: %w", err)

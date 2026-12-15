@@ -59,13 +59,16 @@ func (s *Store) record(ctx context.Context, in model.Input, source *SourceLifecy
 	if err := validateInput(in, source != nil); err != nil {
 		return model.Receipt{}, err
 	}
+	if in.ReceivedAt != "" && !validTimestamp(in.ReceivedAt) {
+		return model.Receipt{}, fmt.Errorf("invalid spool receipt time: %w", model.ErrInvalid)
+	}
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return model.Receipt{}, fmt.Errorf("begin event capture: %w", err)
 	}
 	defer tx.Rollback()
 	if source != nil {
-		in.SessionID, err = resolveSourceID(ctx, tx, in.Harness, in.SourceSessionID, source.Rotate, in.WorkingDirectory)
+		in.SessionID, err = resolveSourceID(ctx, tx, in.Harness, in.SourceSessionID, source.Rotate, in.WorkingDirectory, in.ReceivedAt)
 		if err != nil {
 			return model.Receipt{}, err
 		}
@@ -75,7 +78,11 @@ func (s *Store) record(ctx context.Context, in model.Input, source *SourceLifecy
 		return model.Receipt{}, err
 	}
 	if source != nil && source.End {
-		if err := endSession(ctx, tx, in.SessionID, nil); err != nil {
+		at := in.ReceivedAt
+		if at == "" {
+			at = model.Now()
+		}
+		if err := endSessionAt(ctx, tx, in.SessionID, nil, at); err != nil {
 			return model.Receipt{}, err
 		}
 	}
@@ -92,7 +99,7 @@ func recordEvent(ctx context.Context, tx *sql.Tx, in model.Input) (model.Receipt
 		session := model.Session{
 			ID: in.SessionID, Harness: in.Harness, SourceSessionID: in.SourceSessionID,
 			HarnessVersion: in.HarnessVersion, AdapterVersion: in.AdapterVersion,
-			WorkingDirectory: in.WorkingDirectory,
+			WorkingDirectory: in.WorkingDirectory, StartedAt: in.ReceivedAt,
 		}
 		if err := insertSession(ctx, tx, session); err != nil {
 			return model.Receipt{}, err
@@ -125,7 +132,11 @@ func recordEvent(ctx context.Context, tx *sql.Tx, in model.Input) (model.Receipt
 		}
 	}
 	receipt := model.Receipt{ID: model.NewID()}
-	result, err := tx.ExecContext(ctx, `INSERT INTO events (id, received_at, session_id, harness, source_session_id, harness_version, adapter_version, type, source_event_id, source_timestamp, agent_id, parent_agent_id, turn_id, tool_call_id, tool_name, working_directory, payload) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, receipt.ID, model.Now(), in.SessionID, in.Harness, in.SourceSessionID, in.HarnessVersion, in.AdapterVersion, in.Type, in.SourceEventID, in.SourceTimestamp, in.AgentID, in.ParentAgentID, in.TurnID, in.ToolCallID, in.ToolName, in.WorkingDirectory, []byte(in.Payload))
+	receivedAt := model.Now()
+	if in.ReceivedAt != "" {
+		receivedAt = in.ReceivedAt
+	}
+	result, err := tx.ExecContext(ctx, `INSERT INTO events (id, received_at, session_id, harness, source_session_id, harness_version, adapter_version, type, source_event_id, source_timestamp, agent_id, parent_agent_id, turn_id, tool_call_id, tool_name, working_directory, payload) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, receipt.ID, receivedAt, in.SessionID, in.Harness, in.SourceSessionID, in.HarnessVersion, in.AdapterVersion, in.Type, in.SourceEventID, in.SourceTimestamp, in.AgentID, in.ParentAgentID, in.TurnID, in.ToolCallID, in.ToolName, in.WorkingDirectory, []byte(in.Payload))
 	if err != nil {
 		return model.Receipt{}, fmt.Errorf("insert captured event: %w", err)
 	}
@@ -136,6 +147,11 @@ func recordEvent(ctx context.Context, tx *sql.Tx, in model.Input) (model.Receipt
 	// Same transaction: an event is never visible without its observation.
 	if err := materializeObservation(ctx, tx, receipt.Sequence, in); err != nil {
 		return model.Receipt{}, err
+	}
+	if in.SpoolName != "" {
+		if _, err := tx.ExecContext(ctx, "INSERT INTO spool_receipts (name, sequence) VALUES (?, ?)", in.SpoolName, receipt.Sequence); err != nil {
+			return model.Receipt{}, fmt.Errorf("record spool receipt: %w", err)
+		}
 	}
 	return receipt, nil
 }
@@ -230,4 +246,17 @@ func (s *Store) KnownSourceEvents(ctx context.Context, harness, sourceSession, a
 		}
 	}
 	return known, nil
+}
+
+// SpoolCommitted reports whether a spool file's event is already stored.
+func (s *Store) SpoolCommitted(ctx context.Context, name string) (bool, error) {
+	var one int
+	err := s.db.QueryRowContext(ctx, "SELECT 1 FROM spool_receipts WHERE name = ?", name).Scan(&one)
+	if errors.Is(err, sql.ErrNoRows) {
+		return false, nil
+	}
+	if err != nil {
+		return false, fmt.Errorf("look up spool receipt: %w", err)
+	}
+	return true, nil
 }

@@ -26,9 +26,16 @@ Supported harnesses: Claude Code, Pi, omp, Codex.
 Requires Go 1.25.8+ (and Node 22.18+ to run the adapter tests).
 
 ```sh
-go install ./cmd/mnemo
+go install ./cmd/...     # installs mnemo and mnemo-hook side by side
 mnemo version
 ```
+
+`mnemo-hook` is the fast, SQLite-free hook receiver. When it is installed next
+to `mnemo`, hooks spool each event durably (fsync + atomic rename) to
+`.mnemo/spool/` and return; a background `mnemo drain` commits them exactly
+once, in receipt order. Hooks never wait for the database, and an event a
+hook acknowledged survives a recorder crash, a locked database, or power loss.
+Without `mnemo-hook`, hooks fall back to writing SQLite directly.
 
 ## Use
 

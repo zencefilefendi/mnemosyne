@@ -61,6 +61,11 @@ type Input struct {
 	ToolName         string          `json:"tool_name,omitempty"`
 	WorkingDirectory string          `json:"working_directory,omitempty"`
 	Payload          json.RawMessage `json:"payload"`
+	// ReceivedAt overrides the recorder receipt time with the moment a spooled
+	// observation was durably received; empty means now. SpoolName commits a
+	// spool receipt in the event's transaction, making delivery exactly-once.
+	ReceivedAt string `json:"-"`
+	SpoolName  string `json:"-"`
 }
 
 type Event struct {

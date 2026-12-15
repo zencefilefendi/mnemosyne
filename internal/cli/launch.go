@@ -175,6 +175,11 @@ func (a *App) launch(ctx context.Context, args []string) (int, error) {
 	// Finalization is bounded independently of the child's termination.
 	endCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
+	// Commit everything mnemo-hook spooled before observing the end, so no
+	// event of this execution can be ordered after capture.ended.
+	if drainErr := waitSpoolEmpty(endCtx, a, s, project.Root); drainErr != nil && captureErr == nil {
+		captureErr = fmt.Errorf("commit spooled events: %w", drainErr)
+	}
 	if pending, statusErr := os.ReadDir(statusDir); captureErr == nil {
 		if statusErr != nil {
 			captureErr = fmt.Errorf("inspect native capture acknowledgements: %w", statusErr)

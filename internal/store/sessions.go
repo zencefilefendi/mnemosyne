@@ -106,11 +106,17 @@ type executor interface {
 }
 
 func endSession(ctx context.Context, db executor, id string, exitCode *int) error {
+	return endSessionAt(ctx, db, id, exitCode, model.Now())
+}
+
+// endSessionAt records an end observed at a known time, such as a spooled
+// SessionEnd whose receipt precedes its commit.
+func endSessionAt(ctx context.Context, db executor, id string, exitCode *int, at string) error {
 	if strings.TrimSpace(id) == "" {
 		return fmt.Errorf("session ID is required: %w", model.ErrInvalid)
 	}
 	// Preserve the first observed end; retries must not rewrite history.
-	result, err := db.ExecContext(ctx, `UPDATE sessions SET ended_at = CASE WHEN ended_at = '' THEN ? ELSE ended_at END, exit_code = CASE WHEN ended_at = '' THEN ? ELSE exit_code END WHERE id = ?`, model.Now(), exitCode, id)
+	result, err := db.ExecContext(ctx, `UPDATE sessions SET ended_at = CASE WHEN ended_at = '' THEN ? ELSE ended_at END, exit_code = CASE WHEN ended_at = '' THEN ? ELSE exit_code END WHERE id = ?`, at, exitCode, id)
 	if err != nil {
 		return fmt.Errorf("end capture session: %w", err)
 	}
@@ -133,7 +139,7 @@ func (s *Store) ResolveSourceSession(ctx context.Context, harness, sourceID stri
 		return model.Session{}, fmt.Errorf("begin source session resolution: %w", err)
 	}
 	defer tx.Rollback()
-	id, err := resolveSourceID(ctx, tx, harness, sourceID, newExecution, cwd)
+	id, err := resolveSourceID(ctx, tx, harness, sourceID, newExecution, cwd, "")
 	if err != nil {
 		return model.Session{}, err
 	}
@@ -149,7 +155,10 @@ func (s *Store) ResolveSourceSession(ctx context.Context, harness, sourceID stri
 
 // Hook delivery only needs the ID. Counting every earlier event on each
 // observation would make ingestion quadratic over a long execution.
-func resolveSourceID(ctx context.Context, tx *sql.Tx, harness, sourceID string, newExecution bool, cwd string) (string, error) {
+func resolveSourceID(ctx context.Context, tx *sql.Tx, harness, sourceID string, newExecution bool, cwd, startedAt string) (string, error) {
+	if startedAt == "" {
+		startedAt = model.Now()
+	}
 	if strings.TrimSpace(harness) == "" || strings.TrimSpace(sourceID) == "" {
 		return "", fmt.Errorf("harness and source session ID are required: %w", model.ErrInvalid)
 	}
@@ -166,7 +175,7 @@ func resolveSourceID(ctx context.Context, tx *sql.Tx, harness, sourceID string, 
 	}
 	session := model.Session{
 		ID: model.NewID(), Harness: harness, SourceSessionID: sourceID,
-		AdapterVersion: "1", WorkingDirectory: cwd, StartedAt: model.Now(),
+		AdapterVersion: "1", WorkingDirectory: cwd, StartedAt: startedAt,
 	}
 	if err := insertSession(ctx, tx, session); err != nil {
 		return "", err

@@ -17,7 +17,7 @@ import (
 	sqlite3 "modernc.org/sqlite/lib"
 )
 
-const schemaVersion = 2
+const schemaVersion = 3
 
 // SchemaVersion is the database schema this build reads and writes.
 const SchemaVersion = schemaVersion
@@ -205,7 +205,7 @@ func Init(ctx context.Context, root string) (model.Project, error) {
 	if err := tx.QueryRowContext(ctx, "PRAGMA user_version").Scan(&version); err != nil {
 		return model.Project{}, fmt.Errorf("read schema version: %w", err)
 	}
-	if version != 0 && version != 1 && version != schemaVersion {
+	if version < 0 || version > schemaVersion {
 		return model.Project{}, fmt.Errorf("unsupported database schema version %d: %w", version, model.ErrInvalid)
 	}
 	if version == 0 {
@@ -216,7 +216,7 @@ func Init(ctx context.Context, root string) (model.Project, error) {
 		if objects != 0 {
 			return model.Project{}, fmt.Errorf("database belongs to another application: %w", model.ErrInvalid)
 		}
-		if _, err := tx.ExecContext(ctx, schema+schemaV2); err != nil {
+		if _, err := tx.ExecContext(ctx, schema+schemaV2+schemaV3); err != nil {
 			return model.Project{}, fmt.Errorf("initialize database schema: %w: %w", model.ErrInvalid, err)
 		}
 		if _, err := tx.ExecContext(ctx, "INSERT INTO project (singleton, id, created_at) VALUES (1, ?, ?)", model.NewID(), model.Now()); err != nil {
@@ -347,8 +347,8 @@ func (s *Store) validateSchema(ctx context.Context) error {
 	if err := s.db.QueryRowContext(ctx, "PRAGMA user_version").Scan(&version); err != nil {
 		return fmt.Errorf("read schema version: %w", err)
 	}
-	if version == 1 && !s.writable {
-		return fmt.Errorf("database uses schema 1; run mnemo migrate (a backup is written first): %w", model.ErrConflict)
+	if version >= 1 && version < schemaVersion && !s.writable {
+		return fmt.Errorf("database uses schema %d; run mnemo migrate (a backup is written first): %w", version, model.ErrConflict)
 	}
 	if version != schemaVersion {
 		return fmt.Errorf("unsupported database schema version %d: %w", version, model.ErrInvalid)
@@ -361,6 +361,7 @@ func (s *Store) validateSchema(ctx context.Context) error {
 		"SELECT harness, source_session_id, session_id FROM source_sessions LIMIT 0",
 		"SELECT " + actionKeyedColumns + ", anchor, search_text FROM action_observations LIMIT 0",
 		"SELECT rowid FROM action_search LIMIT 0",
+		"SELECT name, sequence FROM spool_receipts LIMIT 0",
 	} {
 		rows, err := s.db.QueryContext(ctx, query)
 		if err != nil {

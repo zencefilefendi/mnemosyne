@@ -50,6 +50,13 @@ var hookSpecs = map[string]hookSpec{
 // Claude Code treats exit status 2 as "block this action", so a recorder
 // failure there is always reported as 1: capture must never steer the agent.
 func hookCommand(harness, executable, root string) string {
+	// Fast path: mnemo-hook, installed beside mnemo, spools durably without
+	// loading SQLite and leaves the database work to a background drainer.
+	// It owns the pending receipt and never exits 2.
+	fast := filepath.Join(filepath.Dir(executable), "mnemo-hook")
+	if info, err := os.Stat(fast); err == nil && info.Mode().IsRegular() && info.Mode().Perm()&0111 != 0 {
+		return hookMarker + "exec " + shellQuote(fast) + " " + harness + " " + shellQuote(root) + " " + shellQuote(executable)
+	}
 	failure := `"$status"`
 	if harness == "claude" {
 		failure = "1"

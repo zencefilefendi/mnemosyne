@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"github.com/zencefilefendi/mnemosyne/internal/adapters"
 	"github.com/zencefilefendi/mnemosyne/internal/model"
+	"github.com/zencefilefendi/mnemosyne/internal/spool"
 	"github.com/zencefilefendi/mnemosyne/internal/store"
 	"io"
 	"os"
@@ -139,6 +140,8 @@ func (a *App) execute(ctx context.Context, args []string) (int, error) {
 		return 0, a.doctor(ctx, args)
 	case "backup":
 		return 0, a.backup(ctx, args)
+	case "drain":
+		return 0, a.drain(ctx, args)
 	case "migrate":
 		if len(args) != 0 {
 			return 0, usage("migrate takes no arguments")
@@ -369,6 +372,18 @@ func (a *App) hook(ctx context.Context, args []string) error {
 	if err != nil {
 		return err
 	}
+	s, err := a.open(ctx, true)
+	if err != nil {
+		return err
+	}
+	defer s.Close()
+	return a.recordHook(ctx, s, harness, raw, os.Getenv("MNEMO_SESSION_ID"), "", "")
+}
+
+// recordHook commits one native hook observation. The direct receiver and the
+// spool drainer share it, so both paths record identical evidence. receivedAt
+// and spoolName come from a spool envelope; usage errors are permanent.
+func (a *App) recordHook(ctx context.Context, s *store.Store, harness string, raw []byte, capture, receivedAt, spoolName string) error {
 	input, err := adapters.Normalize(harness, "", raw)
 	if err != nil {
 		return err
@@ -384,12 +399,7 @@ func (a *App) hook(ctx context.Context, args []string) error {
 	if err := json.Unmarshal(raw, &fields); err != nil {
 		return usage("invalid hook JSON")
 	}
-	s, err := a.open(ctx, true)
-	if err != nil {
-		return err
-	}
-	defer s.Close()
-	capture := os.Getenv("MNEMO_SESSION_ID")
+	input.ReceivedAt = receivedAt
 	fresh := false
 	switch harness {
 	case "codex":
@@ -399,6 +409,7 @@ func (a *App) hook(ctx context.Context, args []string) error {
 		fresh = input.Type == "SessionStart" && (fields.Source == "startup" || fields.Source == "resume" || fields.Source == "clear")
 	}
 	record := func(in model.Input, lifecycle store.SourceLifecycle) error {
+		in.ReceivedAt = receivedAt
 		if capture != "" {
 			in.SessionID = capture
 			_, err := s.Record(ctx, in)
@@ -423,6 +434,9 @@ func (a *App) hook(ctx context.Context, args []string) error {
 			fmt.Fprintln(a.err, "mnemo: claude usage harvest:", terminalText(harvestErr.Error(), false))
 		}
 	}
+	// Only the hook's own event carries the spool receipt: harvested usage is
+	// deduplicated by message ID, so replaying it after a crash is harmless.
+	input.SpoolName = spoolName
 	return record(input, store.SourceLifecycle{Rotate: fresh, End: input.Type == "SessionEnd"})
 }
 
@@ -597,7 +611,13 @@ func (a *App) doctor(ctx context.Context, args []string) error {
 	if err != nil {
 		return err
 	}
-	value := map[string]any{"project": p, "database_check": "ok", "projection_issues": issues, "adapters": configured, "recent_event_counts": observations, "trust": "not verified; review Codex /hooks", "coverage": "Only events exposed by the selected harness integration are observable."}
+	pending, err := spool.List(p.Root)
+	if err != nil {
+		return err
+	}
+	failed, _ := filepath.Glob(filepath.Join(spool.FailedDir(p.Root), "*.json"))
+	value := map[string]any{"project": p, "database_check": "ok", "projection_issues": issues, "adapters": configured, "recent_event_counts": observations, "trust": "not verified; review Codex /hooks", "coverage": "Only events exposed by the selected harness integration are observable.",
+		"spool_pending": len(pending), "spool_failed": len(failed)}
 	var b strings.Builder
 	fmt.Fprintf(&b, "Project: %s\nDatabase: %s\nIntegrity: ok\n", terminalText(p.Root, false), terminalText(p.Database, false))
 	if len(issues) > 0 {
@@ -607,6 +627,14 @@ func (a *App) doctor(ctx context.Context, args []string) error {
 		encoded, _ := json.Marshal(configured[h])
 		fmt.Fprintf(&b, "%s: %s; events in latest 10 sessions=%d\n", h, terminalText(string(encoded), false), observations[h])
 	}
+	fmt.Fprintf(&b, "Spool: pending=%d failed=%d", len(pending), len(failed))
+	if len(pending) > 0 {
+		b.WriteString(" (run mnemo drain --wait to commit now)")
+	}
+	if len(failed) > 0 {
+		b.WriteString(" (see .mnemo/spool/failed/*.error)")
+	}
+	b.WriteString("\n")
 	b.WriteString("Codex trust: not verified; review /hooks. Configured is not proof of capture.\nCoverage: native harness events only; nested operations and truncated output may be missing.\n")
 	return a.print(value, b.String())
 }
