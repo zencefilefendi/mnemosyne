@@ -15,30 +15,54 @@ code, in `.mnemo/`. It began as a fork of
   `mnemo drain` commits exactly once in receipt order. Hooks never wait for the
   database; tested against a locked database and SIGKILLed drainers.
 - `mnemo import claude` backfills past conversations from transcripts.
-- Pi, omp and Codex adapters from atel.
+- Pi and omp extensions write the spool themselves and start a detached
+  drainer instead of running a recorder process per event (16 ms → 7 ms on
+  macOS, where each fsync is a drive-cache flush; sub-millisecond elsewhere).
+- Codex adapter from atel.
+- `mnemo mcp`: Model Context Protocol server with 13 read-only tools, so
+  agents can query their own history.
+- `mnemo export`: the whole log as JSONL (`verify-export` checks it offline)
+  or OpenTelemetry GenAI traces (OTLP/JSON).
 
 ### Analysis
 - `mnemo loops`: where an agent failed one kind of action repeatedly, and what
   finally worked.
-- `mnemo patterns`: workflows recurring across sessions, as candidates for
-  deterministic tools.
+- `mnemo patterns`: closed, gap-constrained sequential patterns (PrefixSpan)
+  recurring across sessions, as candidates for deterministic tools.
+- `mnemo errors`: failures clustered by root cause (error templates, MinHash
+  LSH, exact Jaccard, union-find).
+- `mnemo anomalies`: unusual executions by robust z-score, and hosts never
+  contacted before.
 - `mnemo targets`: hosts, IPs and URLs touched, checked against a
   rules-of-engagement scope (`--fail-on-violation`).
-- `mnemo diff`: two executions aligned step by step.
+- `mnemo diff`: two executions aligned step by step (Hirschberg, linear
+  memory).
 - `mnemo ui`: a local read-only web interface.
 - Cost estimates from an embedded OpenAI and Anthropic price catalog, with
   separate 5-minute and 1-hour cache writes.
 
 ### Security and integrity
 - Credentials are redacted before storage by default and replaced by a
-  per-project HMAC fingerprint.
-- Tamper-evident SHA-256 event chain (`mnemo verify`) and Ed25519-signed
-  checkpoints (`mnemo checkpoint`) that detect truncation and rebuilt chains.
+  per-project HMAC fingerprint. One Aho–Corasick pass finds every detector's
+  trigger (233 MB/s on clean payloads).
+- An append-only Merkle log (RFC 6962/9162) with Ed25519-signed tree heads
+  (`mnemo verify`, `mnemo checkpoint`) that detects modification, deletion,
+  insertion, truncation and rewritten history.
+- `mnemo prove` / `verify-proof`: inclusion and consistency proofs that can
+  be checked without the database.
+- `mnemo prune`: erase payloads by age or execution; the log and its proofs
+  stay valid.
+- Scope manifests freeze the tree head; a scoped report refuses evidence
+  rewritten after the scope was created.
 
 ### Scale
-- Action observations are derived at ingest, with a trigram full-text index.
-  At 100k events a rare search takes about 1 ms (6.4 s in atel).
-- Schema migrations run 1 → 4 with a backup taken first.
+- Action and cost observations are derived at ingest, with a trigram
+  full-text index. At 100k events a rare search takes about 1 ms (6.4 s in
+  atel). A project cost report over 100k tool events and 25k priced
+  responses takes 111 ms (443 ms before cost observations; 1.7 s in atel).
+- Schema migrations run 1 → 5 with a backup taken first. The v4 → v5
+  migration verifies the old chain and refuses to carry tampered history
+  into the new log.
 
 ### Release engineering
 - Reproducible, CGO-free builds for macOS and Linux (amd64, arm64), with

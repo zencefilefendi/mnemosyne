@@ -50,7 +50,9 @@ to `mnemo`, hooks spool each event durably (fsync + atomic rename) to
 `.mnemo/spool/` and return; a background `mnemo drain` commits them exactly
 once, in receipt order. Hooks never wait for the database, and an event a
 hook acknowledged survives a recorder crash, a locked database, or power loss.
-Without `mnemo-hook`, hooks fall back to writing SQLite directly.
+Without `mnemo-hook`, hooks fall back to writing SQLite directly. The Pi and
+omp extensions write the same spool files themselves and start a detached
+drainer, so they never wait for the database either.
 
 ## Use
 
@@ -77,7 +79,7 @@ mnemo ui     # prints http://127.0.0.1:PORT/?token=...
 A read-only local interface: sessions, overview with API-equivalent cost,
 timeline, action search with full input and output, struggles, recurring
 workflows, network targets (classified by `.mnemo/scope.json` when present)
-and the integrity chain status. It binds to loopback only, requires the
+and the evidence log status (size, Merkle root, signed tree heads). It binds to loopback only, requires the
 per-run token in the printed URL, rejects non-loopback Host headers (DNS
 rebinding), and serves a nonce-based Content-Security-Policy; recorded text is
 only ever inserted as text, never as HTML.
@@ -113,15 +115,61 @@ still running and skipped unless `--include-active`.
 ```sh
 mnemo loops                      # where an agent failed one kind of action repeatedly, and what finally worked
 mnemo patterns                   # workflows recurring across sessions: deterministic-tool candidates
+mnemo errors                     # failures clustered by root cause
+mnemo anomalies                  # unusual executions, and hosts never contacted before
 mnemo targets --scope roe.json   # hosts/IPs/URLs touched, checked against rules of engagement
 mnemo targets --scope roe.json --fail-on-violation   # exit 5 on any out-of-scope or denied target
 ```
+
+The analyses are exact algorithms with property tests, not heuristics over a sample:
+
+- **patterns** mines closed sequential patterns with PrefixSpan. Steps may
+  have up to `--gap` other steps between them (default 3), because real
+  workflows are interleaved with reads. Support is the number of sessions,
+  and a pattern is reported only if no longer pattern has the same support.
+  It is checked against brute-force enumeration.
+- **errors** reduces each failure's output to a template: ids, paths,
+  numbers, hosts and quoted values become placeholders. Similar templates
+  are found with MinHash LSH (128 permutations, 32 bands of 4) and merged
+  when their exact Jaccard similarity is at least 0.6. The same root cause
+  reported by different tools lands in one cluster.
+- **anomalies** scores each execution on actions, failure rate, new action
+  kinds, new network targets and duration. It uses the robust modified
+  z-score `0.6745·(x−median)/MAD`, so one extreme run cannot hide another.
+  A host no earlier execution contacted is always listed.
+- **diff** aligns two executions with Hirschberg's linear-memory LCS.
 
 A rules-of-engagement file lists `allow` and `deny` rules (host, `*.domain`
 for subdomains, IP, CIDR); deny wins and anything not allowed is out of scope.
 Targets come from network programs (curl, ssh, nmap, nc, dig, git, sqlmap,
 ffuf, ...), URLs in any tool input, and url/host fields of other tools. A
 script's own connections are not observed.
+
+## Agents query their own history (MCP)
+
+```sh
+claude mcp add mnemosyne -- mnemo --project "$PWD" mcp
+```
+
+`mnemo mcp` is a Model Context Protocol server on stdio. It exposes 13
+read-only tools: sessions, summary, search_actions, action, events, loops,
+patterns, errors, anomalies, targets, diff, cost and verify. Each tool runs
+the matching CLI command with `--json`, so limits, snapshots and redaction
+are the CLI's own.
+
+## Export
+
+```sh
+mnemo export --output log.jsonl            # the whole log, verifiable offline
+mnemo verify-export --checkpoint .mnemo/checkpoints/X.json log.jsonl
+mnemo export --format otlp --output traces.json   # OpenTelemetry GenAI traces
+```
+
+The JSONL export carries every event with its leaf index, payload digest and
+exact payload bytes. Anyone can recompute the Merkle root from it without
+the database. The OTLP export follows the OpenTelemetry GenAI conventions:
+`invoke_agent`, `execute_tool` and `chat` spans with `gen_ai.*` attributes.
+Its IDs are derived from Mnemosyne IDs, so re-exporting is reproducible.
 
 ## Claude Code
 
@@ -161,13 +209,32 @@ To store raw payloads, or to switch off one detector, write `.mnemo/policy.json`
 {"redaction": {"enabled": true, "disabled_detectors": ["credential_assignment"]}}
 ```
 
-**Tamper evidence.** Every event is linked into a SHA-256 chain bound to the
-project. `mnemo verify` recomputes it and reports the first modified, deleted
-or inserted event. A chain alone cannot reveal truncation or a chain rebuilt by
-someone with write access, so `mnemo checkpoint` signs the current head with an
-Ed25519 key kept outside the project (your config directory); `verify` then
-checks every checkpoint. Copy checkpoint files somewhere the project owner
-cannot rewrite.
+**Tamper evidence.** Events form an append-only Merkle log, the same
+construction as Certificate Transparency (RFC 6962/9162).
+
+- Each leaf commits to the project, the event's fields and the SHA-256 of
+  its payload.
+- `mnemo verify` recomputes every digest, leaf and the root, and reports the
+  first modified, deleted or inserted event.
+- `mnemo checkpoint` signs the current tree head with an Ed25519 key kept
+  outside the project, in your config directory. `verify` checks that every
+  signed head is still a prefix of the log, which catches truncation and
+  rewritten history.
+- Copy checkpoint files somewhere the project owner cannot rewrite.
+
+Proofs are small and verifiable without the database:
+
+```sh
+mnemo prove EVENT_ID > proof.json                  # this event is in the log
+mnemo prove --consistency old-head.json > c.json   # the log only grew since that head
+mnemo verify-proof proof.json --payload payload.json
+```
+
+**Retention.** `mnemo prune --older-than 90d` (or `--session ID`) erases
+payloads, along with their search text and full-text index rows. SQLite's
+secure delete is used and the WAL is truncated. Digests and leaves are kept,
+so the log, the signed heads and every proof stay valid. An erased event
+can still be proven to have existed, but its content cannot be recovered.
 
 Never commit `.mnemo/`.
 

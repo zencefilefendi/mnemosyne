@@ -162,9 +162,18 @@ action IDs as evidence; inspect any of them with `mnemo action --input --output 
   (for example `Bash:go test`) two or more times close together, and the
   first later success of that family ("what finally worked"), or unresolved.
   Use it to answer "where did the agent get stuck and why".
-- `mnemo patterns`: action sequences, with arguments abstracted, that recur
-  across sessions. These are candidates for a deterministic tool or a skill;
-  cite the evidence IDs when proposing one.
+- `mnemo patterns [--gap 3]`: closed workflows that recur across sessions.
+  Steps occur in order, with up to `--gap` other steps between them; use 0
+  for contiguous steps. These are candidates for a deterministic tool or a
+  skill. Cite the evidence IDs when proposing one.
+- `mnemo errors`: failures clustered by root cause. Error messages are
+  reduced to templates and similar templates merged, so one cause reported
+  by several tools is one cluster. Answer "what keeps failing" with these
+  templates and their evidence IDs, not with single errors.
+- `mnemo anomalies`: executions far from the project's norm by robust
+  z-score (5+ executions needed), and hosts no earlier execution contacted.
+  A new external host is a security signal: check it against the scope with
+  `mnemo targets --scope`.
 - `mnemo targets [--scope FILE] [--fail-on-violation]`: hosts, IPs and URLs
   the agent addressed. With a rules-of-engagement file
   (`{"allow":["*.example.com","10.0.0.0/24"],"deny":["10.0.0.9"]}`) each target
@@ -175,8 +184,13 @@ Outcomes are only explicit tool errors or exit codes; unknown is not failure.
 
 ## Integrity
 
-`mnemo verify` recomputes the tamper-evident event chain and checks signed
-checkpoints; `mnemo checkpoint` signs the current head. Captured credentials
+`mnemo verify` recomputes the Merkle log (every payload digest, leaf and the
+root) and checks that every signed tree head is still a prefix of the log.
+`mnemo checkpoint` signs the current head. `mnemo prove EVENT_ID` produces an
+inclusion proof and `mnemo prove --consistency HEAD_FILE` an append-only
+proof; both can be checked by anyone with `mnemo verify-proof FILE`, without
+the database. Pruned events (`{"pruned":true}` payloads) were erased on
+purpose; their digests still prove they existed. Captured credentials
 appear as `[REDACTED:<detector>:<fingerprint>]`; equal fingerprints mean the
 same secret, so you can say a secret was reused without seeing it.
 
@@ -255,6 +269,11 @@ projects/executions return 4.
 - mnemo --json scope list [--after NAME] [--limit 50]
 - mnemo --json scope show NAME
 - mnemo --json doctor
+- mnemo --json loops|patterns|errors [--session ID ...] [--through SEQUENCE]
+- mnemo --json anomalies [--through SEQUENCE] [--threshold 3.5]
+- mnemo --json targets [--scope FILE]; mnemo --json diff SESSION_A SESSION_B
+- mnemo --json verify; mnemo prove EVENT_ID; mnemo verify-proof FILE
+- mnemo mcp (the same reads as Model Context Protocol tools, on stdio)
 - mnemo version; mnemo COMMAND --help; mnemo skill [analyst]
 
 Global flags precede the command; command flags precede positional arguments.
@@ -296,6 +315,11 @@ Writes require user authorization to capture, configure, or export evidence:
 - hook codex: internal native hook JSON receiver, always silent on stdout.
 - session end ID [EXIT_CODE]: record an observed end; never infer success.
 - backup NEW_FILE: creates a consistent private snapshot; never overwrites.
+- checkpoint: signs the current tree head with the user's key (outside the project).
+- prune --older-than AGE | --session ID [--dry-run]: erases payloads
+  irreversibly; only on an explicit retention decision. Run --dry-run first.
+- export [--format jsonl|otlp] [--output NEW_FILE]: writes captured payloads
+  out of the project; treat the file like the database.
 - scope create [FLAGS] NAME: explicitly writes a new immutable private manifest;
   freezes existing evidence/pricing/outcome metadata, not raw bodies or model
   instructions. No overwrite; use a new name for a changed scope.

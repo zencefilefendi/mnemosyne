@@ -98,8 +98,9 @@ bunun 5,3 ms'si modernc libc'nin netdb init'i). Kabukla spool 33 ms tuttu (her h
 - [x] `mnemo checkpoint`: proje dışındaki Ed25519 anahtarla imzalı zincir başı; kısaltma ve yeniden kurulmuş zincir yakalanıyor;
   bozuk zincir imzalanmıyor; başka kullanıcının anahtarı güvenilmiyor
 - [x] Yazma maliyeti değişmedi (~1 ms)
-- [ ] Kapsam (scope) manifestlerine zincir başı + imza eklenmesi
-- [ ] İsteğe bağlı payload şifreleme (age + Keychain), `mnemo prune` saklama politikası
+- [x] Kapsam (scope) manifestleri ağaç başını donduruyor; `report --scope` sonradan yeniden yazılmış kanıtı reddediyor
+- [x] `mnemo prune` saklama politikası (yük silinir, Merkle günlüğü ve kanıtlar geçerli kalır)
+- [ ] İsteğe bağlı payload şifreleme (bilinçli olarak ertelendi: disk şifrelemesi + maskeleme + prune daha iyi risk/maliyet)
 - [ ] Mevcut (redaksiyon öncesi) olaylar için açık rıza ile `mnemo redact --existing` (zincir yeniden mühürlenerek, eski baş imzalı olarak saklanır)
 
 ### Faz 5 — Analiz motoru (çekirdek ✅)
@@ -117,6 +118,9 @@ bunun 5,3 ms'si modernc libc'nin netdb init'i). Kabukla spool 33 ms tuttu (her h
   redaksiyon 2 → 57 MB/s (tetikleyici pencereleri), aktarım 119 → 28 s, tekrar 58 → 1,1 s (hazır ifadeler, yazıcıda büyük önbellek,
   mmap yalnız okuyucularda), RFC3339 kesirli saniye sıralama hatası, patterns: aile düzeyi + periyodik/ilkel eleme
 - [x] `mnemo diff`: LCS ile adım adım hizalama; eklenen/çıkan adımlar, düzelen/bozulan ortak adımlar
+- [x] Algoritmik derinleştirme (2026-12-15): boşluklu kapalı PrefixSpan (kaba kuvvete karşı özellik testi), `mnemo errors`
+  (şablon + MinHash LSH 128/32×4 + Jaccard ≥ 0,6 + union-find), `mnemo anomalies` (Iglewicz–Hoaglin dayanıklı z, zamansal yenilik),
+  Hirschberg doğrusal bellekli LCS, hedeflerde gerçek TLD şartı (git ayar anahtarları ve Go seçicileri host sayılmıyor)
 - [ ] Kararlı SQL view'ları (`v_actions`, `v_usage`) resmi sorgu API'si olarak
 
 ### Faz 6 — Arayüz ve dışa aktarma (web arayüzü ✅)
@@ -126,15 +130,23 @@ bunun 5,3 ms'si modernc libc'nin netdb init'i). Kabukla spool 33 ms tuttu (her h
   yalnız GET, veriler yalnızca textContent ile (XSS yüzeyi yok); testlerle doğrulandı
 - [x] Başsız Chrome ile görsel doğrulama iki hatayı yakaladı (derin bağlantı çizilmiyordu; boş sonuçlar JSON'da null)
 - [ ] `mnemo tui` (terminal arayüzü)
-- [ ] OpenTelemetry (GenAI semantic conventions) ve JSONL dışa aktarma
+- [x] OpenTelemetry (GenAI semantic conventions) ve JSONL dışa aktarma; `verify-export` çevrimdışı doğrulama
+- [x] `mnemo mcp`: 13 salt-okunur araçlı MCP sunucusu; gerçek Claude Code istemcisiyle doğrulandı
 
 ### Faz 7 — Dağıtım (hazır, yayın onayı bekliyor)
 - [x] `mnemo version`: ldflags veya Go'nun gömdüğü modül/VCS bilgisi
 - [x] GoReleaser: CGO'suz, macOS+Linux × amd64+arm64, iki ikili tek arşivde, checksum, SBOM (syft), cosign anahtarsız imza
 - [x] Yeniden üretilebilir: iki ayrı derlemede 8/8 ikili bit bit aynı (doğrulandı); Linux ikilisi Alpine'de uçtan uca çalıştırıldı
 - [x] Etiketle tetiklenen sürüm iş akışı (testler sürümden önce koşar); CI'da yapılandırma kontrolü
-- [x] Kapsama kapısı (mandal): toplam %82,7 → taban %82 (hedef %85)
+- [x] Kapsama kapısı (mandal): toplam %85,3 → taban %85
 - [ ] İlk etiket `v0.1.0` (yayın onayı)
 - [ ] Homebrew tap (`zencefilefendi/homebrew-tap`, onay + repo gerekir)
 
 Uygulama sırası: 0 → 3 → 1 → 2 → 4 → 5 → 6 → 7 (0, 3, 2 tamam; 1 büyük ölçüde)
+
+### Şeffaflık günlüğü (şema v5) ✅
+- [x] RFC 6962/9162 Merkle günlüğü: yaprak = proje + değişmez alanlar + yük SHA-256'sı; kompakt sınır ile O(log n) ekleme
+- [x] İmzalı ağaç başları; kısaltma ve yeniden yazılmış geçmiş yakalanıyor; dahil olma ve tutarlılık kanıtları (`prove`, `verify-proof`)
+- [x] v4 → v5 göçü eski zinciri önce doğruluyor; bozuk geçmişi yeni günlüğe taşımıyor
+- [x] Maliyet gözlemleri yazma anında: proje maliyeti 100k araç + 25k yanıt olayında 443 → 111 ms (hedef < 100 ms'ye yakın)
+- [x] pi/omp doğrudan kuyruğa yazıyor: olay başına 16 → 7 ms (macOS F_FULLFSYNC), diğer sistemlerde < 1 ms
