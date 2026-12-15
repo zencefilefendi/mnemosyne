@@ -189,8 +189,9 @@ included), and token usage; model replies are not stored.
 
 - **Gemini CLI.** Its tool hooks carry no call ID, so the k-th call of one
   tool and input pairs with its k-th result. Usage is read from the chat
-  recording, not from the per-chunk model hooks, and Gemini prices are not
-  in the catalog: its usage is reported as unpriced, never guessed.
+  recording, not from the per-chunk model hooks, and priced from the Gemini
+  API's standard text rates (sourced and dated in the catalog); models the
+  catalog does not list stay unpriced, never guessed.
 - **opencode.** Failed tools are recorded from the tool part's error
   state, because opencode skips its after-hook when a tool throws. Usage is
   read from completed messages, and opencode's own cost estimate is kept as

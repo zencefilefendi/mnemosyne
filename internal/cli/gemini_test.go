@@ -53,8 +53,8 @@ func TestGeminiHooksPairCallsAndHarvestUsage(t *testing.T) {
 	// The response is recorded first, its tokens appended later (same id).
 	write(`{"sessionId":"conv-1","projectHash":"x","startTime":"2026-12-15T10:00:00.000Z","messages":[]}`,
 		`{"id":"u1","timestamp":"2026-12-15T10:00:00.000Z","type":"user","content":"SECRET PROMPT COPY"}`,
-		`{"id":"m1","timestamp":"2026-12-15T10:00:01.000Z","type":"gemini","content":"REPLY TEXT","model":"gemini-2.5-pro"}`,
-		`{"id":"m1","timestamp":"2026-12-15T10:00:01.000Z","type":"gemini","content":"REPLY TEXT","model":"gemini-2.5-pro","tokens":{"input":1000,"output":50,"cached":400,"thoughts":30,"tool":20,"total":1100}}`,
+		`{"id":"m1","timestamp":"2026-12-15T10:00:01.000Z","type":"gemini","content":"REPLY TEXT","model":"gemini-3.1-pro-preview"}`,
+		`{"id":"m1","timestamp":"2026-12-15T10:00:01.000Z","type":"gemini","content":"REPLY TEXT","model":"gemini-3.1-pro-preview","tokens":{"input":1000,"output":50,"cached":400,"thoughts":30,"tool":20,"total":1100}}`,
 		`{"$set":{"lastUpdated":"2026-12-15T10:00:02.000Z"}}`)
 	hook("AfterAgent", map[string]any{"prompt": "list files twice", "prompt_response": "REPLY TEXT", "stop_hook_active": false})
 	hook("AfterAgent", map[string]any{"prompt": "again", "prompt_response": "REPLY TEXT"}) // nothing new: no duplicate usage
@@ -111,9 +111,22 @@ func TestGeminiHooksPairCallsAndHarvestUsage(t *testing.T) {
 	}
 	r := c.Records[0]
 	// input = prompt - cached + tool; output = candidates + thoughts.
-	if r.Provider != "google" || r.Model != "gemini-2.5-pro" || r.State != "completed" ||
+	if r.Provider != "google" || r.Model != "gemini-3.1-pro-preview" || r.State != "completed" ||
 		r.Usage["input"] != 620 || r.Usage["cache_read"] != 400 || r.Usage["output"] != 80 || r.Usage["reasoning"] != 30 || r.Usage["cache_write"] != 0 {
 		t.Fatalf("gemini usage: %+v", r)
+	}
+	var priced struct {
+		Summary struct {
+			Calculated []struct {
+				Currency string `json:"currency"`
+				Value    string `json:"value"`
+			} `json:"calculated_api_equivalent"`
+		} `json:"summary"`
+	}
+	json.Unmarshal([]byte(mustInvoke(t, root, "", "--json", "cost", "--session", sessions[0].ID)), &priced)
+	// 620 × $2 + 400 × $0.20 + 80 × $12 per million (3.1 Pro, short prompt).
+	if len(priced.Summary.Calculated) != 1 || priced.Summary.Calculated[0].Value != "0.00228" {
+		t.Fatalf("gemini pricing: %+v", priced.Summary)
 	}
 	// An atomic rewrite (new inode, same content) re-reads; IDs deduplicate.
 	data, _ := os.ReadFile(transcript)

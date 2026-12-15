@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased
+
+- Gemini API standard text rates in the embedded catalog (Gemini 4, 3.x
+  Flash/Flash-Lite/Pro with its 200k prompt tier, 2.5 Flash-Lite), copied
+  from the official pricing page with source and retrieval time; the
+  announced 2027-01-01 Flash price change is scheduled. Gemini CLI usage
+  is now priced instead of reported as unpriced.
+
 ## v0.2.0
 
 ### Capture

@@ -394,6 +394,9 @@ func (o costObservation) record() cost.Record {
 func (o costObservation) geminiRecord(r cost.Record) cost.Record {
 	r.Scope, r.State, r.Provider = "response", "completed", "google"
 	r.Model, r.ResponseID = o.text("native_model"), o.text("message_id")
+	// Valued at the standard paid tier: an API-equivalent figure, even for
+	// free-tier or subscription use, as for every harness.
+	r.ServiceTier = "default"
 	if r.ResponseID != "" {
 		r.Identity = "stable"
 	} else {

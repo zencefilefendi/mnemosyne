@@ -32,6 +32,12 @@ import (
 // whose prompts over 100,000 tokens (input + cache reads + cache writes) use
 // the higher row. 1-hour cache writes have their own rate.
 // https://platform.claude.com/docs/en/about-claude/pricing
+// Gemini Developer API standard (paid) text rates, copied on retrieval and
+// known from then on; output includes thinking tokens. 3.8/3.6 Flash rates
+// change on 2027-01-01 as the page announces. 3.1 Pro's prompt tier counts
+// the prompt (input + cache reads; the page does not define it further).
+// Gemini 4 caching is implicit only (no write charge observed by Gemini CLI).
+// https://aistudio.google.com/docs/pricing (ai.google.dev redirects there)
 const embeddedCatalog = `{
   "version": "standard-known-2026-12-15",
   "rates": [
@@ -364,6 +370,222 @@ const embeddedCatalog = `{
       "cache_write_per_million": "0.625",
       "cache_write_1h_per_million": "1",
       "output_per_million": "2.50"
+    },
+    {
+      "id": "google-gemini-4-carbon-default-known-2026-12-15",
+      "provider": "google",
+      "model": "gemini-4-carbon",
+      "service_tier": "default",
+      "currency": "USD",
+      "effective_from": "2026-12-15T23:18:49Z",
+      "source": "https://aistudio.google.com/docs/pricing",
+      "retrieved_at": "2026-12-15T23:18:49Z",
+      "input_per_million": "4.00",
+      "cache_read_per_million": "0.20",
+      "cache_write_per_million": null,
+      "output_per_million": "20.00"
+    },
+    {
+      "id": "google-gemini-4-neon-default-known-2026-12-15",
+      "provider": "google",
+      "model": "gemini-4-neon",
+      "service_tier": "default",
+      "currency": "USD",
+      "effective_from": "2026-12-15T23:18:49Z",
+      "source": "https://aistudio.google.com/docs/pricing",
+      "retrieved_at": "2026-12-15T23:18:49Z",
+      "input_per_million": "3.00",
+      "cache_read_per_million": "0.15",
+      "cache_write_per_million": null,
+      "output_per_million": "15.00"
+    },
+    {
+      "id": "google-gemini-4-hydrogen-default-known-2026-12-15",
+      "provider": "google",
+      "model": "gemini-4-hydrogen",
+      "service_tier": "default",
+      "currency": "USD",
+      "effective_from": "2026-12-15T23:18:49Z",
+      "source": "https://aistudio.google.com/docs/pricing",
+      "retrieved_at": "2026-12-15T23:18:49Z",
+      "input_per_million": "1.50",
+      "cache_read_per_million": "0.075",
+      "cache_write_per_million": null,
+      "output_per_million": "7.50"
+    },
+    {
+      "id": "google-gemini-3.8-flash-default-until-2027-known-2026-12-15",
+      "provider": "google",
+      "model": "gemini-3.8-flash",
+      "service_tier": "default",
+      "currency": "USD",
+      "effective_from": "2026-12-15T23:18:49Z",
+      "effective_until": "2027-01-01T00:00:00Z",
+      "source": "https://aistudio.google.com/docs/pricing",
+      "retrieved_at": "2026-12-15T23:18:49Z",
+      "input_per_million": "0.75",
+      "cache_read_per_million": "0.075",
+      "cache_write_per_million": null,
+      "output_per_million": "3.75"
+    },
+    {
+      "id": "google-gemini-3.8-flash-default-from-2027-known-2026-12-15",
+      "provider": "google",
+      "model": "gemini-3.8-flash",
+      "service_tier": "default",
+      "currency": "USD",
+      "effective_from": "2027-01-01T00:00:00Z",
+      "source": "https://aistudio.google.com/docs/pricing",
+      "retrieved_at": "2026-12-15T23:18:49Z",
+      "input_per_million": "1.50",
+      "cache_read_per_million": "0.15",
+      "cache_write_per_million": null,
+      "output_per_million": "7.50"
+    },
+    {
+      "id": "google-gemini-3.6-flash-default-until-2027-known-2026-12-15",
+      "provider": "google",
+      "model": "gemini-3.6-flash",
+      "service_tier": "default",
+      "currency": "USD",
+      "effective_from": "2026-12-15T23:18:49Z",
+      "effective_until": "2027-01-01T00:00:00Z",
+      "source": "https://aistudio.google.com/docs/pricing",
+      "retrieved_at": "2026-12-15T23:18:49Z",
+      "input_per_million": "0.75",
+      "cache_read_per_million": "0.075",
+      "cache_write_per_million": null,
+      "output_per_million": "3.75"
+    },
+    {
+      "id": "google-gemini-3.6-flash-default-from-2027-known-2026-12-15",
+      "provider": "google",
+      "model": "gemini-3.6-flash",
+      "service_tier": "default",
+      "currency": "USD",
+      "effective_from": "2027-01-01T00:00:00Z",
+      "source": "https://aistudio.google.com/docs/pricing",
+      "retrieved_at": "2026-12-15T23:18:49Z",
+      "input_per_million": "1.50",
+      "cache_read_per_million": "0.15",
+      "cache_write_per_million": null,
+      "output_per_million": "7.50"
+    },
+    {
+      "id": "google-gemini-3.5-flash-lite-default-known-2026-12-15",
+      "provider": "google",
+      "model": "gemini-3.5-flash-lite",
+      "service_tier": "default",
+      "currency": "USD",
+      "effective_from": "2026-12-15T23:18:49Z",
+      "source": "https://aistudio.google.com/docs/pricing",
+      "retrieved_at": "2026-12-15T23:18:49Z",
+      "input_per_million": "0.30",
+      "cache_read_per_million": "0.03",
+      "cache_write_per_million": null,
+      "output_per_million": "2.50"
+    },
+    {
+      "id": "google-gemini-3.1-flash-lite-default-known-2026-12-15",
+      "provider": "google",
+      "model": "gemini-3.1-flash-lite",
+      "service_tier": "default",
+      "currency": "USD",
+      "effective_from": "2026-12-15T23:18:49Z",
+      "source": "https://aistudio.google.com/docs/pricing",
+      "retrieved_at": "2026-12-15T23:18:49Z",
+      "input_per_million": "0.25",
+      "cache_read_per_million": "0.025",
+      "cache_write_per_million": null,
+      "output_per_million": "1.50"
+    },
+    {
+      "id": "google-gemini-3.1-pro-preview-default-short-known-2026-12-15",
+      "provider": "google",
+      "model": "gemini-3.1-pro-preview",
+      "service_tier": "default",
+      "currency": "USD",
+      "effective_from": "2026-12-15T23:18:49Z",
+      "context_max_tokens": 200000,
+      "source": "https://aistudio.google.com/docs/pricing",
+      "retrieved_at": "2026-12-15T23:18:49Z",
+      "input_per_million": "2.00",
+      "cache_read_per_million": "0.20",
+      "cache_write_per_million": null,
+      "output_per_million": "12.00"
+    },
+    {
+      "id": "google-gemini-3.1-pro-preview-default-long-known-2026-12-15",
+      "provider": "google",
+      "model": "gemini-3.1-pro-preview",
+      "service_tier": "default",
+      "currency": "USD",
+      "effective_from": "2026-12-15T23:18:49Z",
+      "context_min_tokens": 200001,
+      "source": "https://aistudio.google.com/docs/pricing",
+      "retrieved_at": "2026-12-15T23:18:49Z",
+      "input_per_million": "4.00",
+      "cache_read_per_million": "0.40",
+      "cache_write_per_million": null,
+      "output_per_million": "18.00"
+    },
+    {
+      "id": "google-gemini-3.1-pro-preview-customtools-default-short-known-2026-12-15",
+      "provider": "google",
+      "model": "gemini-3.1-pro-preview-customtools",
+      "service_tier": "default",
+      "currency": "USD",
+      "effective_from": "2026-12-15T23:18:49Z",
+      "context_max_tokens": 200000,
+      "source": "https://aistudio.google.com/docs/pricing",
+      "retrieved_at": "2026-12-15T23:18:49Z",
+      "input_per_million": "2.00",
+      "cache_read_per_million": "0.20",
+      "cache_write_per_million": null,
+      "output_per_million": "12.00"
+    },
+    {
+      "id": "google-gemini-3.1-pro-preview-customtools-default-long-known-2026-12-15",
+      "provider": "google",
+      "model": "gemini-3.1-pro-preview-customtools",
+      "service_tier": "default",
+      "currency": "USD",
+      "effective_from": "2026-12-15T23:18:49Z",
+      "context_min_tokens": 200001,
+      "source": "https://aistudio.google.com/docs/pricing",
+      "retrieved_at": "2026-12-15T23:18:49Z",
+      "input_per_million": "4.00",
+      "cache_read_per_million": "0.40",
+      "cache_write_per_million": null,
+      "output_per_million": "18.00"
+    },
+    {
+      "id": "google-gemini-3-flash-preview-default-known-2026-12-15",
+      "provider": "google",
+      "model": "gemini-3-flash-preview",
+      "service_tier": "default",
+      "currency": "USD",
+      "effective_from": "2026-12-15T23:18:49Z",
+      "source": "https://aistudio.google.com/docs/pricing",
+      "retrieved_at": "2026-12-15T23:18:49Z",
+      "input_per_million": "0.50",
+      "cache_read_per_million": "0.05",
+      "cache_write_per_million": null,
+      "output_per_million": "3.00"
+    },
+    {
+      "id": "google-gemini-2.5-flash-lite-default-known-2026-12-15",
+      "provider": "google",
+      "model": "gemini-2.5-flash-lite",
+      "service_tier": "default",
+      "currency": "USD",
+      "effective_from": "2026-12-15T23:18:49Z",
+      "source": "https://aistudio.google.com/docs/pricing",
+      "retrieved_at": "2026-12-15T23:18:49Z",
+      "input_per_million": "0.10",
+      "cache_read_per_million": "0.01",
+      "cache_write_per_million": null,
+      "output_per_million": "0.40"
     }
   ]
 }`
