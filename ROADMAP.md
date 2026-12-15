@@ -116,12 +116,17 @@ bunun 5,3 ms'si modernc libc'nin netdb init'i). Kabukla spool 33 ms tuttu (her h
 - [x] Gerçek geçmişte (14 oturum, ~24k olay) doğrulandı ve bulunan sorunlar düzeltildi:
   redaksiyon 2 → 57 MB/s (tetikleyici pencereleri), aktarım 119 → 28 s, tekrar 58 → 1,1 s (hazır ifadeler, yazıcıda büyük önbellek,
   mmap yalnız okuyucularda), RFC3339 kesirli saniye sıralama hatası, patterns: aile düzeyi + periyodik/ilkel eleme
-- [ ] `mnemo diff`: iki oturumun eylem bazında karşılaştırması
+- [x] `mnemo diff`: LCS ile adım adım hizalama; eklenen/çıkan adımlar, düzelen/bozulan ortak adımlar
 - [ ] Kararlı SQL view'ları (`v_actions`, `v_usage`) resmi sorgu API'si olarak
 
-### Faz 6 — Arayüz ve dışa aktarma
-- `mnemo tui`, salt-okunur yerel web arayüzü
-- OpenTelemetry (GenAI semantic conventions) ve JSONL export
+### Faz 6 — Arayüz ve dışa aktarma (web arayüzü ✅)
+- [x] `mnemo ui`: gömülü, bağımlılıksız, salt-okunur yerel web arayüzü (oturumlar, özet+maliyet, zaman çizelgesi,
+  eylem arama+detay, takılmalar, kalıplar, hedefler, zincir durumu), `#s=…&t=…` derin bağlantılar
+- [x] Güvenlik: yalnız loopback, çalıştırma başına rastgele belirteç, Host başlığı denetimi (DNS rebinding), nonce tabanlı CSP,
+  yalnız GET, veriler yalnızca textContent ile (XSS yüzeyi yok); testlerle doğrulandı
+- [x] Başsız Chrome ile görsel doğrulama iki hatayı yakaladı (derin bağlantı çizilmiyordu; boş sonuçlar JSON'da null)
+- [ ] `mnemo tui` (terminal arayüzü)
+- [ ] OpenTelemetry (GenAI semantic conventions) ve JSONL dışa aktarma
 
 ### Faz 7 — Dağıtım
 - goreleaser, imzalı binary, SBOM, Homebrew tap, tekrarlanabilir build

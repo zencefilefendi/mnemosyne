@@ -53,6 +53,28 @@ mnemo doctor
 mnemo skill                        # guide for agents
 ```
 
+## Web UI
+
+```sh
+mnemo ui     # prints http://127.0.0.1:PORT/?token=...
+```
+
+A read-only local interface: sessions, overview with API-equivalent cost,
+timeline, action search with full input and output, struggles, recurring
+workflows, network targets (classified by `.mnemo/scope.json` when present)
+and the integrity chain status. It binds to loopback only, requires the
+per-run token in the printed URL, rejects non-loopback Host headers (DNS
+rebinding), and serves a nonce-based Content-Security-Policy; recorded text is
+only ever inserted as text, never as HTML.
+
+![Mnemosyne UI: the timeline of a recorded Claude Code session](docs/ui-timeline.png)
+
+## Compare two runs
+
+```sh
+mnemo diff SESSION_A SESSION_B   # steps added (+), removed (-), and shared steps that got fixed or broke
+```
+
 ## Import past conversations
 
 Claude Code keeps every conversation as a transcript under `~/.claude/projects`.

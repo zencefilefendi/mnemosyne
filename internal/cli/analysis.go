@@ -185,3 +185,70 @@ func (a *App) targets(ctx context.Context, args []string) error {
 	}
 	return nil
 }
+
+func (a *App) diff(ctx context.Context, args []string) error {
+	f := a.flags("diff")
+	through := f.Int64("through", 0, "positive inclusive sequence bound")
+	by := f.String("by", "family", "family or signature")
+	if err := parse(f, args); err != nil {
+		return err
+	}
+	if f.NArg() != 2 || (*by != "family" && *by != "signature") {
+		return usage("diff requires SESSION_A SESSION_B; --by family|signature")
+	}
+	actions, bound, err := a.analysisInput(ctx, f, executionFlags{f.Arg(0), f.Arg(1)}, *through)
+	if err != nil {
+		return err
+	}
+	var sideA, sideB []analysis.Action
+	for _, act := range actions {
+		switch act.SessionID {
+		case f.Arg(0):
+			sideA = append(sideA, act)
+		case f.Arg(1):
+			sideB = append(sideB, act)
+		}
+	}
+	r := analysis.Diff(sideA, sideB, *by == "signature")
+	r.SideA.SessionID, r.SideB.SessionID = f.Arg(0), f.Arg(1)
+	var b strings.Builder
+	fmt.Fprintf(&b, "A %s: %d actions, %d steps, %d failures\nB %s: %d actions, %d steps, %d failures\n", r.SideA.SessionID, r.SideA.Actions, r.SideA.Steps, r.SideA.Failures, r.SideB.SessionID, r.SideB.Actions, r.SideB.Steps, r.SideB.Failures)
+	fmt.Fprintf(&b, "Outcome changes on shared steps: %d fixed in B, %d broke in B (through=%d)\n", r.Fixed, r.Broke, bound)
+	if len(r.OnlyFamiliesA) > 0 {
+		fmt.Fprintf(&b, "Only in A: %s\n", terminalText(strings.Join(r.OnlyFamiliesA, ", "), false))
+	}
+	if len(r.OnlyFamiliesB) > 0 {
+		fmt.Fprintf(&b, "Only in B: %s\n", terminalText(strings.Join(r.OnlyFamiliesB, ", "), false))
+	}
+	if !r.Aligned {
+		b.WriteString("Executions too long to align step by step; compared by family sets only.\n")
+	} else {
+		b.WriteString("\n")
+		outcome := func(s *analysis.Step) string {
+			switch {
+			case s == nil:
+				return ""
+			case s.Failed:
+				return " ✗"
+			case s.Succeeded:
+				return " ✓"
+			}
+			return ""
+		}
+		for _, s := range r.Steps {
+			switch s.Op {
+			case "same":
+				note := ""
+				if s.Change != "" {
+					note = "   ← " + s.Change
+				}
+				fmt.Fprintf(&b, "  %s%s |%s%s\n", terminalText(s.Label, false), outcome(s.A), outcome(s.B), note)
+			case "only_a":
+				fmt.Fprintf(&b, "- %s%s   %s\n", terminalText(s.Label, false), outcome(s.A), terminalText(s.A.Preview, false))
+			case "only_b":
+				fmt.Fprintf(&b, "+ %s%s   %s\n", terminalText(s.Label, false), outcome(s.B), terminalText(s.B.Preview, false))
+			}
+		}
+	}
+	return a.print(map[string]any{"through_sequence": bound, "diff": r}, b.String())
+}

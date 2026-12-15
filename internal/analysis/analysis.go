@@ -191,7 +191,7 @@ type Struggle struct {
 // one. The resolution is the first later success of that family within gap
 // actions; without one the struggle is unresolved.
 func Loops(actions []Action, minFailures, gap int) []Struggle {
-	var out []Struggle
+	out := []Struggle{} // never nil: JSON consumers read [] not null
 	for _, stream := range streams(actions) {
 		used := map[int]bool{}
 		for i, s := range stream {
@@ -335,7 +335,7 @@ func Patterns(actions []Action, minLen, maxLen, minSessions int, opts ...Pattern
 		}
 		return false
 	}
-	var kept []Pattern
+	kept := []Pattern{}
 	for _, p := range out {
 		covered := false
 		for _, q := range out {

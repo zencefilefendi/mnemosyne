@@ -163,3 +163,42 @@ func TestPeriodicSequencesAreNotPatterns(t *testing.T) {
 		}
 	}
 }
+
+func TestDiffAlignsAndFindsOutcomeChanges(t *testing.T) {
+	a := []Action{
+		bash("A", 1, "git pull", false),
+		bash("A", 2, "go test ./...", true),
+		bash("A", 3, "go test ./... -v", true), // collapses into one step (last attempt)
+		bash("A", 4, "pytest", true),
+	}
+	b := []Action{
+		bash("B", 1, "git pull", false),
+		bash("B", 2, "go mod tidy", false),
+		bash("B", 3, "go test ./...", false),
+		bash("B", 4, "pytest", false),
+		bash("B", 5, "git push", false),
+	}
+	r := Diff(a, b, false)
+	var ops []string
+	for _, s := range r.Steps {
+		ops = append(ops, s.Op+":"+s.Label+":"+s.Change)
+	}
+	want := []string{"same:Bash:git pull:", "only_b:Bash:go mod:", "same:Bash:go test:fixed", "same:Bash:pytest:fixed", "only_b:Bash:git push:"}
+	if !reflect.DeepEqual(ops, want) {
+		t.Fatalf("diff:\n got %v\nwant %v", ops, want)
+	}
+	if r.Fixed != 2 || r.Broke != 0 || r.SideA.Steps != 3 || r.SideA.Failures != 3 || !reflect.DeepEqual(r.OnlyFamiliesB, []string{"Bash:git push", "Bash:go mod"}) {
+		t.Fatalf("summary: %+v", r)
+	}
+	if back := Diff(b, a, false); back.Broke != 2 || back.Fixed != 0 {
+		t.Fatalf("reverse: %+v", back)
+	}
+}
+
+func TestEmptyResultsAreEmptyListsNotNull(t *testing.T) {
+	for name, v := range map[string]any{"loops": Loops(nil, 2, 5), "patterns": Patterns(nil, 2, 3, 2), "targets": Targets(nil)} {
+		if b, _ := json.Marshal(v); string(b) != "[]" {
+			t.Errorf("%s: %s", name, b)
+		}
+	}
+}

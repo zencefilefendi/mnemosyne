@@ -1,0 +1,247 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Mnemosyne</title>
+<style>
+:root {
+  --bg: #0f1115; --panel: #161a21; --panel2: #1c212a; --line: #262c37; --text: #d7dce4; --dim: #8a93a3;
+  --accent: #8fb3ff; --ok: #6fcf97; --bad: #ff7a7a; --warn: #f2c94c; --mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+}
+* { box-sizing: border-box; }
+html, body { margin: 0; height: 100%; background: var(--bg); color: var(--text); font: 14px/1.45 -apple-system, BlinkMacSystemFont, "Segoe UI", Inter, sans-serif; }
+header { display: flex; align-items: center; gap: 16px; padding: 10px 18px; border-bottom: 1px solid var(--line); background: var(--panel); }
+header h1 { font-size: 15px; margin: 0; letter-spacing: .04em; font-weight: 600; }
+header .project { color: var(--dim); font-family: var(--mono); font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; flex: 1; }
+.badge { font-size: 12px; padding: 2px 8px; border-radius: 10px; border: 1px solid var(--line); white-space: nowrap; }
+.badge.ok { color: var(--ok); border-color: #2c5a40; } .badge.bad { color: var(--bad); border-color: #6a2c2c; }
+main { display: grid; grid-template-columns: 300px 1fr; height: calc(100% - 45px); }
+aside { border-right: 1px solid var(--line); overflow: auto; background: var(--panel); }
+aside .head { padding: 10px 14px; color: var(--dim); font-size: 12px; text-transform: uppercase; letter-spacing: .06em; display: flex; justify-content: space-between; }
+.session { padding: 9px 14px; border-top: 1px solid var(--line); cursor: pointer; }
+.session:hover { background: var(--panel2); } .session.active { background: #1f2735; box-shadow: inset 3px 0 0 var(--accent); }
+.session .id { font-family: var(--mono); font-size: 12px; } .session .meta { color: var(--dim); font-size: 12px; }
+section { overflow: auto; padding: 14px 20px 40px; }
+nav { display: flex; gap: 4px; border-bottom: 1px solid var(--line); margin: -14px -20px 14px; padding: 0 20px; background: var(--panel); position: sticky; top: -14px; z-index: 2; }
+nav button { background: none; border: 0; color: var(--dim); padding: 11px 12px; font: inherit; cursor: pointer; border-bottom: 2px solid transparent; }
+nav button.active { color: var(--text); border-bottom-color: var(--accent); }
+nav .scope { margin-left: auto; align-self: center; color: var(--dim); font-size: 12px; }
+h2 { font-size: 14px; margin: 18px 0 8px; color: var(--dim); font-weight: 600; text-transform: uppercase; letter-spacing: .05em; }
+.cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 10px; }
+.card { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 10px 12px; }
+.card .v { font-size: 20px; font-weight: 600; } .card .k { color: var(--dim); font-size: 12px; }
+table { width: 100%; border-collapse: collapse; font-size: 13px; }
+th, td { text-align: left; padding: 6px 8px; border-bottom: 1px solid var(--line); vertical-align: top; }
+th { color: var(--dim); font-weight: 500; font-size: 12px; position: sticky; top: 30px; background: var(--bg); }
+tr.click { cursor: pointer; } tr.click:hover td { background: var(--panel2); }
+.mono { font-family: var(--mono); font-size: 12px; } .dim { color: var(--dim); }
+.ok { color: var(--ok); } .bad { color: var(--bad); } .warn { color: var(--warn); }
+.pre { font-family: var(--mono); font-size: 12px; white-space: pre-wrap; word-break: break-word; background: var(--panel); border: 1px solid var(--line); border-radius: 6px; padding: 10px; max-height: 420px; overflow: auto; }
+input[type=search] { background: var(--panel); border: 1px solid var(--line); color: var(--text); padding: 7px 10px; border-radius: 6px; width: 320px; font: inherit; }
+.block { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 12px 14px; margin-bottom: 10px; }
+.steps div { font-family: var(--mono); font-size: 12px; padding: 2px 0; }
+#drawer { position: fixed; top: 0; right: 0; width: min(760px, 92vw); height: 100%; background: var(--bg); border-left: 1px solid var(--line); padding: 16px 20px; overflow: auto; transform: translateX(100%); transition: transform .15s; z-index: 5; box-shadow: -12px 0 30px rgba(0,0,0,.35); }
+#drawer.open { transform: none; }
+#drawer .close { float: right; background: none; border: 1px solid var(--line); color: var(--text); border-radius: 6px; padding: 3px 10px; cursor: pointer; }
+.empty { color: var(--dim); padding: 30px 0; text-align: center; }
+.err { color: var(--bad); }
+</style>
+</head>
+<body>
+<header>
+  <h1>MNEMOSYNE</h1>
+  <div class="project" id="project"></div>
+  <span class="badge" id="chain">chain …</span>
+</header>
+<main>
+  <aside><div class="head"><span>Sessions</span><span id="count"></span></div><div id="sessions"></div></aside>
+  <section id="view"><div class="empty">Select a session.</div></section>
+</main>
+<div id="drawer"></div>
+<script>
+"use strict";
+// All recorded text is untrusted: the DOM is built with textContent only.
+const token = new URLSearchParams(location.search).get("token") || "";
+const state = { session: null, tab: "overview", scopeAll: false };
+// Deep links: #s=SESSION&t=TAB survive reloads and can be shared locally.
+const hash = new URLSearchParams(location.hash.slice(1));
+if (hash.get("s")) state.session = hash.get("s");
+if (hash.get("t")) state.tab = hash.get("t");
+function remember() { history.replaceState(null, "", location.pathname + location.search + "#s=" + encodeURIComponent(state.session || "") + "&t=" + state.tab); }
+
+function el(tag, attrs, ...children) {
+  const node = document.createElement(tag);
+  for (const [k, v] of Object.entries(attrs || {})) {
+    if (k === "class") node.className = v;
+    else if (k.startsWith("on")) node.addEventListener(k.slice(2), v);
+    else node.setAttribute(k, v);
+  }
+  for (const c of children.flat()) {
+    if (c === null || c === undefined || c === false) continue;
+    node.append(c instanceof Node ? c : document.createTextNode(String(c)));
+  }
+  return node;
+}
+async function api(path) {
+  const res = await fetch(path, { headers: { "X-Mnemo-Token": token } });
+  const body = await res.json().catch(() => ({ error: res.statusText }));
+  if (!res.ok) throw new Error(body.error || res.statusText);
+  return body;
+}
+const short = (id) => (id || "").slice(0, 8);
+const time = (t) => (t ? t.replace("T", " ").replace(/\.\d+Z$/, "Z") : "—");
+const known = (v) => (v === undefined || v === null || v === "" ? "unknown" : v);
+function outcome(a) {
+  if ((a.tool_error === true) || (a.exit_code !== undefined && a.exit_code !== null && a.exit_code !== 0)) return el("span", { class: "bad" }, "✗");
+  if (a.state === "result_observed" && (a.tool_error === false || a.exit_code === 0)) return el("span", { class: "ok" }, "✓");
+  return el("span", { class: "dim" }, "?");
+}
+function show(node) { const v = document.getElementById("view"); v.replaceChildren(node); }
+function failure(e) { return el("div", { class: "err" }, "Error: " + e.message); }
+
+async function loadHeader() {
+  const p = await api("/api/project");
+  document.getElementById("project").textContent = p.project.root;
+  const v = await api("/api/verify");
+  const chain = document.getElementById("chain");
+  if (v.chain.break) { chain.className = "badge bad"; chain.textContent = "TAMPERED @" + v.chain.break_sequence; chain.title = v.chain.break; }
+  else { chain.className = "badge ok"; chain.textContent = "chain intact · " + v.chain.events + " events · " + v.checkpoints + " checkpoints"; chain.title = "head " + v.chain.head; }
+}
+async function loadSessions() {
+  const list = await api("/api/sessions");
+  document.getElementById("count").textContent = list.length;
+  const box = document.getElementById("sessions");
+  box.replaceChildren(...list.map((s) => el("div", {
+    class: "session" + (s.id === state.session ? " active" : ""),
+    onclick: () => { state.session = s.id; state.rendered = true; render(); loadSessions(); },
+  }, el("div", { class: "id" }, short(s.id), " ", el("span", { class: "dim" }, s.harness + (s.adapter_version === "import-1" ? " · imported" : ""))),
+     el("div", { class: "meta" }, time(s.started_at), " · ", s.event_count, " events", s.ended_at ? "" : " · open"))));
+  if (!state.session && list.length) { state.session = list[0].id; render(); loadSessions(); return; }
+  if (!state.rendered && state.session) { state.rendered = true; render(); } // deep link from #s=
+}
+
+const tabs = [["overview", "Overview"], ["timeline", "Timeline"], ["actions", "Actions"], ["loops", "Struggles"], ["patterns", "Patterns"], ["targets", "Targets"]];
+function navBar() {
+  const scoped = ["loops", "patterns", "targets", "actions"].includes(state.tab);
+  return el("nav", {}, tabs.map(([k, label]) => el("button", { class: state.tab === k ? "active" : "", onclick: () => { state.tab = k; render(); } }, label)),
+    scoped ? el("label", { class: "scope" }, el("input", { type: "checkbox", ...(state.scopeAll ? { checked: "" } : {}), onchange: (e) => { state.scopeAll = e.target.checked; render(); } }), " all sessions") : null);
+}
+async function render() {
+  if (!state.session) return;
+  if (!views[state.tab]) state.tab = "overview";
+  remember();
+  const wrap = el("div", {}, navBar());
+  const body = el("div", {}, el("div", { class: "dim" }, "Loading…"));
+  wrap.append(body);
+  show(wrap);
+  try { body.replaceChildren(await views[state.tab]()); } catch (e) { body.replaceChildren(failure(e)); }
+}
+const sessionQuery = () => (state.scopeAll ? "" : "session=" + encodeURIComponent(state.session));
+
+const views = {
+  async overview() {
+    const s = await api(`/api/sessions/${state.session}/summary`);
+    const a = s.actions || {}; const u = s.usage && s.usage.summary;
+    const money = u && u.calculated_api_equivalent && u.calculated_api_equivalent.length ? u.calculated_api_equivalent.map((m) => m.currency + " " + Number(m.value).toFixed(4)).join(" · ") : "—";
+    const card = (k, v, cls) => el("div", { class: "card" }, el("div", { class: "v " + (cls || "") }, v), el("div", { class: "k" }, k));
+    return el("div", {},
+      el("div", { class: "cards" }, card("actions", a.total || 0), card("explicit errors", a.explicit_errors || 0, a.explicit_errors ? "bad" : ""),
+        card("agents", (s.agents || []).length), card("events", s.execution.event_count), card("API-equivalent cost", money)),
+      el("h2", {}, "Execution"),
+      el("table", {}, el("tbody", {},
+        [["harness", s.execution.harness], ["source session", known(s.execution.source_session_id)], ["working directory", s.execution.working_directory],
+         ["first observed", time(s.first_observed && s.first_observed.received_at)], ["last observed", time(s.last_observed && s.last_observed.received_at)]]
+          .map(([k, v]) => el("tr", {}, el("td", { class: "dim" }, k), el("td", { class: "mono" }, v))))),
+      el("h2", {}, "Tools"),
+      el("table", {}, el("thead", {}, el("tr", {}, ["tool", "actions", "errors", "unresolved"].map((h) => el("th", {}, h)))),
+        el("tbody", {}, (s.tools || []).map((t) => el("tr", {}, el("td", { class: "mono" }, t.name), el("td", {}, t.total), el("td", { class: t.explicit_errors ? "bad" : "" }, t.explicit_errors), el("td", {}, t.unresolved))))));
+  },
+  async timeline() {
+    const t = await api(`/api/sessions/${state.session}/timeline`);
+    if (!t.entries.length) return el("div", { class: "empty" }, "No events.");
+    return el("table", {}, el("thead", {}, el("tr", {}, ["seq", "received (UTC)", "kind", "agent", "tool", "detail"].map((h) => el("th", {}, h)))),
+      el("tbody", {}, t.entries.map((e) => el("tr", { class: e.action_id ? "click" : "", onclick: e.action_id ? () => openAction(e.action_id) : null },
+        el("td", { class: "mono dim" }, e.sequence), el("td", { class: "mono" }, time(e.received_at)), el("td", {}, e.kind),
+        el("td", { class: "mono dim" }, short(e.agent_id) || "main"), el("td", { class: "mono" }, e.tool_name || ""),
+        el("td", { class: "mono" }, e.tool_error === true ? el("span", { class: "bad" }, "error ") : "", e.preview || "")))),
+      t.has_more ? el("caption", { class: "dim" }, "Showing the first 500 entries; use mnemo timeline for paging.") : null);
+  },
+  async actions() {
+    const box = el("div", {});
+    const input = el("input", { type: "search", placeholder: "Search action inputs (literal, case-insensitive)…" });
+    const results = el("div", {});
+    const run = async () => {
+      results.replaceChildren(el("div", { class: "dim" }, "Searching…"));
+      try {
+        const q = [sessionQuery(), input.value ? "search=" + encodeURIComponent(input.value) : ""].filter(Boolean).join("&");
+        const list = await api("/api/actions?" + q);
+        results.replaceChildren(list.length ? el("table", {}, el("thead", {}, el("tr", {}, ["", "seq", "tool", "input", "agent"].map((h) => el("th", {}, h)))),
+          el("tbody", {}, list.map((a) => el("tr", { class: "click", onclick: () => openAction(a.id) },
+            el("td", {}, outcome(a)), el("td", { class: "mono dim" }, a.sequence), el("td", { class: "mono" }, a.tool_name),
+            el("td", { class: "mono" }, a.preview), el("td", { class: "mono dim" }, short(a.agent_id) || "main"))))) : el("div", { class: "empty" }, "No actions."));
+      } catch (e) { results.replaceChildren(failure(e)); }
+    };
+    let timer; input.addEventListener("input", () => { clearTimeout(timer); timer = setTimeout(run, 250); });
+    box.append(input, results); run();
+    return box;
+  },
+  async loops() {
+    const r = await api("/api/loops?" + sessionQuery());
+    r.struggles = r.struggles || [];
+    if (!r.struggles.length) return el("div", { class: "empty" }, `No struggles in ${r.actions} actions.`);
+    return el("div", {}, el("div", { class: "dim" }, `${r.total} struggles in ${r.actions} actions (2+ explicit failures of one family within 6 actions).`),
+      r.struggles.map((s) => el("div", { class: "block" },
+        el("div", {}, el("b", { class: "mono" }, s.family), el("span", { class: "dim" }, `  ${s.failures} failures, ${s.attempts} attempts · session ${short(s.session_id)}`)),
+        el("div", { class: "steps" }, s.failed_action_ids.map((id, i) => el("div", { class: "bad", style: "cursor:pointer", onclick: () => openAction(id) }, "✗ ", s.failed_previews[i] || id)),
+          s.resolution ? el("div", { class: "ok", style: "cursor:pointer", onclick: () => openAction(s.resolution.id) }, "✓ ", s.resolution.preview, el("span", { class: "dim" }, "   ← what finally worked"))
+                       : el("div", { class: "warn" }, "? unresolved")))));
+  },
+  async patterns() {
+    const r = await api("/api/patterns?" + sessionQuery());
+    r.patterns = r.patterns || [];
+    if (!r.patterns.length) return el("div", { class: "empty" }, "No recurring workflows yet: patterns need the same steps in 2+ sessions.");
+    return el("div", {}, el("div", { class: "dim" }, `${r.total} recurring workflows in ${r.actions} actions. Candidates for a deterministic tool:`),
+      r.patterns.map((p) => el("div", { class: "block" },
+        el("div", { class: "dim" }, `${p.sessions} sessions · ${p.occurrences} occurrences`),
+        el("div", { class: "steps" }, p.signatures.map((s) => el("div", {}, "→ ", s))),
+        p.example_previews && p.example_previews[0] ? el("div", { class: "mono dim", style: "margin-top:6px" }, "e.g. ", p.example_previews[0]) : null)));
+  },
+  async targets() {
+    const r = await api("/api/targets?" + sessionQuery());
+    r.targets = r.targets || [];
+    if (!r.targets.length) return el("div", { class: "empty" }, "No network targets in recorded tool inputs.");
+    const mark = (s) => s === "denied" ? el("span", { class: "bad" }, "⛔ denied") : s === "out_of_scope" ? el("span", { class: "warn" }, "⚠ out of scope") : s === "in_scope" ? el("span", { class: "ok" }, "✓ in scope") : "";
+    return el("div", {},
+      el("div", { class: "dim" }, r.scoped ? "Classified by .mnemo/scope.json." : "Inventory only: add .mnemo/scope.json ({\"allow\":[…],\"deny\":[…]}) to classify."),
+      el("table", {}, el("thead", {}, el("tr", {}, ["host", "kind", "ports", "via", "seen", "scope"].map((h) => el("th", {}, h)))),
+        el("tbody", {}, r.targets.map((t) => el("tr", { class: "click", onclick: () => openAction(t.first_action_id) },
+          el("td", { class: "mono" }, t.host), el("td", {}, t.kind), el("td", { class: "mono" }, (t.ports || []).join(",")),
+          el("td", { class: "mono dim" }, t.programs.join(", ")), el("td", {}, `${t.occurrences}× in ${t.sessions}`), el("td", {}, mark(t.scope)))))),
+      el("div", { class: "dim", style: "margin-top:8px" }, "Only targets named in recorded tool inputs are seen; a script's own connections are not."));
+  },
+};
+
+async function openAction(id) {
+  const d = document.getElementById("drawer");
+  d.replaceChildren(el("div", { class: "dim" }, "Loading…"));
+  d.classList.add("open");
+  try {
+    const a = await api("/api/actions/" + encodeURIComponent(id));
+    const pretty = (raw) => { try { return JSON.stringify(raw, null, 2); } catch { return String(raw); } };
+    d.replaceChildren(el("button", { class: "close", onclick: () => d.classList.remove("open") }, "close"),
+      el("h2", {}, a.tool_name, " ", outcome(a)),
+      el("table", {}, el("tbody", {}, [["action", a.id], ["state", a.state], ["session", a.session_id], ["agent", known(a.agent_id)],
+        ["exit code", known(a.exit_code)], ["reported duration", a.reported_duration_ms ? a.reported_duration_ms + " ms" : "unknown"], ["first observed", time(a.first_observed.received_at)]]
+        .map(([k, v]) => el("tr", {}, el("td", { class: "dim" }, k), el("td", { class: "mono" }, v))))),
+      el("h2", {}, "Input"), el("div", { class: "pre" }, a.input ? pretty(a.input) : "unknown"),
+      a.requested_input ? [el("h2", {}, "Requested input (rewritten before execution)"), el("div", { class: "pre" }, pretty(a.requested_input))] : null,
+      el("h2", {}, "Output"), el("div", { class: "pre" }, a.output ? a.output.text + (a.output.truncated ? "\n… truncated" : "") : "not captured"));
+  } catch (e) { d.replaceChildren(failure(e)); }
+}
+document.addEventListener("keydown", (e) => { if (e.key === "Escape") document.getElementById("drawer").classList.remove("open"); });
+loadHeader().catch((e) => { document.getElementById("chain").textContent = e.message; });
+loadSessions().catch((e) => show(failure(e)));
+</script>
+</body>
+</html>

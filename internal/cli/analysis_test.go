@@ -7,6 +7,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/zencefilefendi/mnemosyne/internal/model"
 )
 
 func analysisProject(t *testing.T) string {
@@ -115,5 +117,27 @@ func TestAnalysisCommandsEndToEnd(t *testing.T) {
 	}
 	if code, _, _ := invoke(t, root, "", "targets", "--fail-on-violation"); code != 2 {
 		t.Fatal("--fail-on-violation without --scope must be a usage error")
+	}
+}
+
+func TestDiffCommand(t *testing.T) {
+	root := analysisProject(t)
+	var sessions []model.Session
+	json.Unmarshal([]byte(mustInvoke(t, root, "", "--json", "sessions")), &sessions)
+	if len(sessions) != 2 {
+		t.Fatalf("sessions: %+v", sessions)
+	}
+	a, b := sessions[1].ID, sessions[0].ID // oldest first
+	out := mustInvoke(t, root, "", "diff", a, b)
+	for _, want := range []string{"Only in B: Bash:nmap, Bash:pip install, Bash:pytest", "+ Bash:pytest ✗", "  Bash:git status ✓ | ✓"} {
+		if !strings.Contains(out, want) {
+			t.Fatalf("diff output lacks %q:\n%s", want, out)
+		}
+	}
+	if code, _, _ := invoke(t, root, "", "diff", a); code != 2 {
+		t.Fatal("one session must be a usage error")
+	}
+	if code, _, _ := invoke(t, root, "", "diff", a, "missing"); code != 4 {
+		t.Fatal("unknown session must be not found")
 	}
 }
