@@ -60,7 +60,7 @@ FUZZTIME=60s scripts/check.sh    # longer fuzzing
 go test -run ^$ -bench QueriesAtScale ./internal/store
 ```
 
-The GitHub workflow is manual-only for now; `scripts/check.sh` is the gate before every push.
+CI runs the same gate on GitHub; run `scripts/check.sh` before pushing.
 
 ## License
 

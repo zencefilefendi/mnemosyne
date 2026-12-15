@@ -34,7 +34,7 @@
 - [ ] 1M olay sentetik veri üreticisi (Faz 1 ile)
 - [x] Fuzz: `Normalize`, hook temizleme (idempotans + sahiplik), fiyat kataloğu, ondalık round-trip, kanıt projeksiyonu
 - [ ] Fuzz: outcomes JSON pointer, Codex JSONL akışı
-- [x] Yerel kalite kapısı `scripts/check.sh` (GitHub Actions faturalandırma yüzünden kapalı, CI yalnızca manuel)
+- [x] Yerel kalite kapısı `scripts/check.sh` (CI ile aynı adımlar)
 - [x] Go toolchain 1.27.5'e sabitlendi (GO-2026-7038)
 
 ### Faz 3 — Claude Code adaptörü (öncelikli)
