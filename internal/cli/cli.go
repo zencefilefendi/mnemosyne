@@ -150,6 +150,10 @@ func (a *App) execute(ctx context.Context, args []string) (int, error) {
 		return 0, a.errorsCmd(ctx, args)
 	case "mcp":
 		return 0, a.mcp(ctx, args)
+	case "export":
+		return 0, a.export(ctx, args)
+	case "verify-export":
+		return 0, a.verifyExport(ctx, args)
 	case "anomalies":
 		return 0, a.anomalies(ctx, args)
 	case "diff":
