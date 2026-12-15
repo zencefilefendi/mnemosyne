@@ -1,0 +1,62 @@
+# Release builds: reproducible (trimpath, fixed timestamps, no build ID),
+# CGO-free (the SQLite driver is pure Go), checksummed, SBOM'd, and the
+# checksum file signed keylessly with cosign from GitHub Actions OIDC.
+version: 2
+project_name: mnemosyne
+
+before:
+  hooks:
+    - go mod verify
+
+builds:
+  - id: mnemo
+    main: ./cmd/mnemo
+    binary: mnemo
+    env: [CGO_ENABLED=0]
+    goos: [darwin, linux]
+    goarch: [amd64, arm64]
+    flags: [-trimpath]
+    ldflags:
+      - -s -w -buildid= -X main.version={{ .Version }} -X main.commit={{ .ShortCommit }} -X main.date={{ .CommitDate }}
+    mod_timestamp: "{{ .CommitTimestamp }}"
+  - id: mnemo-hook
+    main: ./cmd/mnemo-hook
+    binary: mnemo-hook
+    env: [CGO_ENABLED=0]
+    goos: [darwin, linux]
+    goarch: [amd64, arm64]
+    flags: [-trimpath]
+    ldflags:
+      - -s -w -buildid=
+    mod_timestamp: "{{ .CommitTimestamp }}"
+
+archives:
+  - id: default
+    ids: [mnemo, mnemo-hook]
+    formats: [tar.gz]
+    name_template: "{{ .ProjectName }}_{{ .Version }}_{{ .Os }}_{{ .Arch }}"
+    files: [LICENSE, README.md, ROADMAP.md]
+
+checksum:
+  name_template: checksums.txt
+
+sboms:
+  - artifacts: archive
+
+signs:
+  - id: checksums
+    cmd: cosign
+    artifacts: checksum
+    signature: "${artifact}.sig"
+    certificate: "${artifact}.pem"
+    args: ["sign-blob", "--yes", "--output-signature=${signature}", "--output-certificate=${certificate}", "${artifact}"]
+
+changelog:
+  sort: asc
+  filters:
+    exclude: ["^Merge "]
+
+release:
+  prerelease: auto
+  footer: |
+    Verify: `cosign verify-blob --certificate checksums.txt.pem --signature checksums.txt.sig --certificate-identity-regexp 'https://github.com/zencefilefendi/mnemosyne/' --certificate-oidc-issuer https://token.actions.githubusercontent.com checksums.txt`, then `sha256sum -c checksums.txt --ignore-missing`.

@@ -23,10 +23,25 @@ Supported harnesses: Claude Code, Pi, omp, Codex.
 
 ## Install
 
-Requires Go 1.25.8+ (and Node 22.18+ to run the adapter tests).
+**From a release** (macOS and Linux, amd64 and arm64): download the archive for
+your platform from [Releases](https://github.com/zencefilefendi/mnemosyne/releases),
+verify it, and put `mnemo` and `mnemo-hook` together on your `PATH`:
 
 ```sh
-go install ./cmd/...     # installs mnemo and mnemo-hook side by side
+cosign verify-blob --certificate checksums.txt.pem --signature checksums.txt.sig \
+  --certificate-identity-regexp 'https://github.com/zencefilefendi/mnemosyne/' \
+  --certificate-oidc-issuer https://token.actions.githubusercontent.com checksums.txt
+sha256sum -c checksums.txt --ignore-missing
+tar -xzf mnemosyne_*_$(uname -s | tr A-Z a-z)_*.tar.gz mnemo mnemo-hook && mv mnemo mnemo-hook ~/.local/bin/
+```
+
+Release builds are reproducible: building the tagged commit with the release
+settings yields byte-identical binaries.
+
+**From source** (Go 1.25.8+; Node 22.18+ only for the adapter tests):
+
+```sh
+go install github.com/zencefilefendi/mnemosyne/cmd/...@latest   # mnemo and mnemo-hook
 mnemo version
 ```
 

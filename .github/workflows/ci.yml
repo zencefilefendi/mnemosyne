@@ -38,6 +38,16 @@ jobs:
         run: go test -race -count=1 ./...
       - name: adapter runtime tests
         run: node --test internal/adapters/runtime.test.mjs
+      - name: coverage floor (ratchet; raise it, never lower it)
+        if: matrix.os == 'ubuntu-latest'
+        run: |
+          go test -count=1 -coverpkg=./internal/... -coverprofile=cover.out ./... >/dev/null
+          total=$(go tool cover -func=cover.out | awk '/^total:/ {sub(/%/, "", $NF); print $NF}')
+          echo "total statement coverage: ${total}%"
+          awk -v t="$total" 'BEGIN { exit !(t + 0 >= 82.0) }'
+      - name: release config
+        if: matrix.os == 'ubuntu-latest'
+        run: go run github.com/goreleaser/goreleaser/v2@latest check
 
   analysis:
     runs-on: ubuntu-latest

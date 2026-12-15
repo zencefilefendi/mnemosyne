@@ -128,8 +128,13 @@ bunun 5,3 ms'si modernc libc'nin netdb init'i). Kabukla spool 33 ms tuttu (her h
 - [ ] `mnemo tui` (terminal arayüzü)
 - [ ] OpenTelemetry (GenAI semantic conventions) ve JSONL dışa aktarma
 
-### Faz 7 — Dağıtım
-- goreleaser, imzalı binary, SBOM, Homebrew tap, tekrarlanabilir build
-- Paket başına ≥ %85 kapsama
+### Faz 7 — Dağıtım (hazır, yayın onayı bekliyor)
+- [x] `mnemo version`: ldflags veya Go'nun gömdüğü modül/VCS bilgisi
+- [x] GoReleaser: CGO'suz, macOS+Linux × amd64+arm64, iki ikili tek arşivde, checksum, SBOM (syft), cosign anahtarsız imza
+- [x] Yeniden üretilebilir: iki ayrı derlemede 8/8 ikili bit bit aynı (doğrulandı); Linux ikilisi Alpine'de uçtan uca çalıştırıldı
+- [x] Etiketle tetiklenen sürüm iş akışı (testler sürümden önce koşar); CI'da yapılandırma kontrolü
+- [x] Kapsama kapısı (mandal): toplam %82,7 → taban %82 (hedef %85)
+- [ ] İlk etiket `v0.1.0` (yayın onayı)
+- [ ] Homebrew tap (`zencefilefendi/homebrew-tap`, onay + repo gerekir)
 
 Uygulama sırası: 0 → 3 → 1 → 2 → 4 → 5 → 6 → 7 (0, 3, 2 tamam; 1 büyük ölçüde)

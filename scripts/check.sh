@@ -20,6 +20,14 @@ major=$(node -p 'process.versions.node.split(".")[0]' 2>/dev/null || echo 0)
 if [ "$major" -lt 22 ] && command -v fnm >/dev/null; then node_bin="fnm exec --using=$(cat .nvmrc) node"; fi
 $node_bin --test internal/adapters/runtime.test.mjs
 
+step "coverage (combined, floor ${COVERAGE_FLOOR:=82.0}%)"
+profile=$(mktemp)
+go test -count=1 -coverpkg=./internal/... -coverprofile="$profile" ./... >/dev/null
+total=$(go tool cover -func="$profile" | awk '/^total:/ {sub(/%/, "", $NF); print $NF}')
+rm -f "$profile"
+echo "total statement coverage: ${total}%"
+awk -v t="$total" -v f="$COVERAGE_FLOOR" 'BEGIN { exit !(t + 0 >= f + 0) }' || { echo "coverage ${total}% is below the ${COVERAGE_FLOOR}% floor"; exit 1; }
+
 step staticcheck;  go run honnef.co/go/tools/cmd/staticcheck@latest ./...
 step govulncheck;  go run golang.org/x/vuln/cmd/govulncheck@latest ./...
 
