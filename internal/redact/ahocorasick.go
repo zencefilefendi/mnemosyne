@@ -11,13 +11,6 @@ type acMatcher struct {
 	patterns []string
 }
 
-func foldASCII(c byte) byte {
-	if c >= 'A' && c <= 'Z' {
-		return c + 32
-	}
-	return c
-}
-
 // newAC builds the automaton. Patterns must be lowercase ASCII.
 func newAC(patterns []string) *acMatcher {
 	m := &acMatcher{delta: make([][256]int32, 1), out: make([][]int32, 1), patterns: patterns}
