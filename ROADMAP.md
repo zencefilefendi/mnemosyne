@@ -88,10 +88,19 @@ bunun 5,3 ms'si modernc libc'nin netdb init'i). Kabukla spool 33 ms tuttu (her h
 - [ ] Pi/omp TS eklentileri hâlâ `spawnSync mnemo ingest` kullanıyor → doğrudan spool dosyası yazsınlar (süreç başlatmadan)
 - [ ] Spool için disk-dolu (ENOSPC) hata enjeksiyonu testi
 
-### Faz 4 — Güvenlik ve kanıt bütünlüğü
-- Maskeleme motoru (kural + entropi + bilinen anahtar formatları), `.mnemo/policy.toml`
-- Olay hash zinciri + `mnemo verify`; ed25519 imzalı scope/checkpoint
-- İsteğe bağlı payload şifreleme (age, anahtar Keychain'de); `mnemo prune` saklama politikası
+### Faz 4 — Güvenlik ve kanıt bütünlüğü (büyük kısmı ✅)
+- [x] Redaksiyon (varsayılan açık): 15 dedektör, yalnız etkilenen JSON string'i yeniden yazılıyor (diğer baytlar korunuyor),
+  proje anahtarlı HMAC parmak izi, `event_redactions` defteri, `.mnemo/policy.json` (yanlış yazılmış alan reddediliyor)
+- [x] Hassasiyet: bağlamsal dedektörler yalnızca "üretilmiş görünen" değerlerde; mevcut işaretler korunuyor (idempotent); 1,1M fuzz
+- [x] Sırlar türetilmiş verilere de (eylem indeksi, FTS) ulaşmıyor
+- [x] Hash zinciri (şema v4): proje kimliğine bağlı başlangıç, uzunluk önekli alanlar; göç mevcut olayları mühürlüyor
+- [x] `mnemo verify`: değiştirme, silme, araya ekleme tespiti (6 saldırı senaryosu test edildi)
+- [x] `mnemo checkpoint`: proje dışındaki Ed25519 anahtarla imzalı zincir başı; kısaltma ve yeniden kurulmuş zincir yakalanıyor;
+  bozuk zincir imzalanmıyor; başka kullanıcının anahtarı güvenilmiyor
+- [x] Yazma maliyeti değişmedi (~1 ms)
+- [ ] Kapsam (scope) manifestlerine zincir başı + imza eklenmesi
+- [ ] İsteğe bağlı payload şifreleme (age + Keychain), `mnemo prune` saklama politikası
+- [ ] Mevcut (redaksiyon öncesi) olaylar için açık rıza ile `mnemo redact --existing` (zincir yeniden mühürlenerek, eski baş imzalı olarak saklanır)
 
 ### Faz 5 — Analiz motoru
 - `mnemo loops`: tekrarlanan başarısız araç kullanımı

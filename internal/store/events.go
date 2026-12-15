@@ -10,6 +10,7 @@ import (
 	"strings"
 
 	"github.com/zencefilefendi/mnemosyne/internal/model"
+	"github.com/zencefilefendi/mnemosyne/internal/redact"
 )
 
 const eventColumns = `sequence, id, received_at, session_id, harness, source_session_id, harness_version, adapter_version, type, source_event_id, source_timestamp, agent_id, parent_agent_id, turn_id, tool_call_id, tool_name, working_directory, payload, coalesce((` + projectionIssueSQL + `),'')`
@@ -62,6 +63,14 @@ func (s *Store) record(ctx context.Context, in model.Input, source *SourceLifecy
 	if in.ReceivedAt != "" && !validTimestamp(in.ReceivedAt) {
 		return model.Receipt{}, fmt.Errorf("invalid spool receipt time: %w", model.ErrInvalid)
 	}
+	// Redact before anything is stored or indexed. Deterministic output keeps
+	// duplicate delivery comparable; invalid JSON is rejected below as before.
+	var findings []redact.Finding
+	if s.redactor != nil {
+		if payload, found, err := s.redactor.JSON(in.Payload); err == nil {
+			in.Payload, findings = payload, found
+		}
+	}
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return model.Receipt{}, fmt.Errorf("begin event capture: %w", err)
@@ -73,7 +82,7 @@ func (s *Store) record(ctx context.Context, in model.Input, source *SourceLifecy
 			return model.Receipt{}, err
 		}
 	}
-	receipt, err := recordEvent(ctx, tx, in)
+	receipt, err := recordEvent(ctx, tx, in, findings)
 	if err != nil {
 		return model.Receipt{}, err
 	}
@@ -92,7 +101,7 @@ func (s *Store) record(ctx context.Context, in model.Input, source *SourceLifecy
 	return receipt, nil
 }
 
-func recordEvent(ctx context.Context, tx *sql.Tx, in model.Input) (model.Receipt, error) {
+func recordEvent(ctx context.Context, tx *sql.Tx, in model.Input, findings []redact.Finding) (model.Receipt, error) {
 	var harness, sourceID string
 	err := tx.QueryRowContext(ctx, "SELECT harness, source_session_id FROM sessions WHERE id = ?", in.SessionID).Scan(&harness, &sourceID)
 	if errors.Is(err, sql.ErrNoRows) {
@@ -152,6 +161,15 @@ func recordEvent(ctx context.Context, tx *sql.Tx, in model.Input) (model.Receipt
 		if _, err := tx.ExecContext(ctx, "INSERT INTO spool_receipts (name, sequence) VALUES (?, ?)", in.SpoolName, receipt.Sequence); err != nil {
 			return model.Receipt{}, fmt.Errorf("record spool receipt: %w", err)
 		}
+	}
+	for _, f := range findings {
+		if _, err := tx.ExecContext(ctx, "INSERT INTO event_redactions (sequence, detector, fingerprint) VALUES (?, ?, ?)", receipt.Sequence, f.Detector, f.Fingerprint); err != nil {
+			return model.Receipt{}, fmt.Errorf("record redaction: %w", err)
+		}
+	}
+	// Last: the link covers the event row exactly as committed.
+	if err := appendChain(ctx, tx, receipt.Sequence); err != nil {
+		return model.Receipt{}, err
 	}
 	return receipt, nil
 }

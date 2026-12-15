@@ -43,7 +43,7 @@ func renderInit(p model.Project, setup adapters.SetupResult, color bool) string 
 		return b.String()
 	}
 	row("Configured", style("32", strings.Join(setup.Agents, ", ")))
-	fmt.Fprintf(&b, "\n%s Recordings are not redacted and may contain secrets.\n", style("1;33", "Warning:"))
+	fmt.Fprintf(&b, "\n%s Known credential formats are redacted before storage, but recordings can still contain sensitive prompts, code and output.\n", style("1;33", "Warning:"))
 	fmt.Fprintf(&b, "\n%s\n  Start a new agent session in this project.\n", style("1", "Next steps"))
 	if slices.Contains(setup.Agents, "claude") {
 		fmt.Fprintf(&b, "  Claude Code loads hooks at startup: restart running sessions.\n")

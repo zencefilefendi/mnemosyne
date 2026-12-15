@@ -70,11 +70,36 @@ tier are disclosed as unpriced instead of being guessed.
 A recorder failure never exits with status 2, which Claude Code would treat as
 "block this tool call": capture can fail, but it cannot steer the agent.
 
-## Warning
+## Security and integrity
 
-Recordings contain prompts, source code, and possibly credentials. Never commit
-`.mnemo/`. Secret redaction, tamper-evident hash chains and retention policies
-are on the roadmap but **not implemented yet**.
+**Redaction (on by default).** Before anything is stored or indexed, string
+values are scanned for known credential formats (Anthropic, OpenAI, GitHub,
+GitLab, AWS, Google, Slack, Stripe, npm, Hugging Face keys; private key
+blocks; JWTs; bearer tokens; passwords in URLs; `password=`/`token=`-style
+assignments whose value looks machine-generated). Each one is replaced by
+`[REDACTED:<detector>:<fingerprint>]`, an HMAC under a per-project key in
+`.mnemo/redaction.key`: equal secrets share a fingerprint, so reuse across
+sessions stays visible, and the value cannot be recovered. Only the affected
+JSON string is rewritten; every other payload byte is kept. Which detector
+fired is recorded in `event_redactions`. Events captured before redaction
+existed are not rewritten. Detectors favour precision, so redaction reduces
+risk but does not make a recording safe to publish.
+
+To store raw payloads, or to switch off one detector, write `.mnemo/policy.json`:
+
+```json
+{"redaction": {"enabled": true, "disabled_detectors": ["credential_assignment"]}}
+```
+
+**Tamper evidence.** Every event is linked into a SHA-256 chain bound to the
+project. `mnemo verify` recomputes it and reports the first modified, deleted
+or inserted event. A chain alone cannot reveal truncation or a chain rebuilt by
+someone with write access, so `mnemo checkpoint` signs the current head with an
+Ed25519 key kept outside the project (your config directory); `verify` then
+checks every checkpoint. Copy checkpoint files somewhere the project owner
+cannot rewrite.
+
+Never commit `.mnemo/`.
 
 ## Development
 

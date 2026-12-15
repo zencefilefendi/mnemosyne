@@ -24,7 +24,7 @@ func TestGuidedInit(t *testing.T) {
 	if strings.Contains(text, "\x1b") {
 		t.Fatal("redirected init output contains ANSI escapes")
 	}
-	for _, want := range []string{"pi, omp, codex", "Warning: Recordings are not redacted and may contain secrets.", "Next steps", "/hooks", "mnemo sessions"} {
+	for _, want := range []string{"pi, omp, codex", "Warning: Known credential formats are redacted before storage", "Next steps", "/hooks", "mnemo sessions"} {
 		if !strings.Contains(text, want) {
 			t.Fatalf("missing %q: %s", want, text)
 		}

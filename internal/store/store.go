@@ -13,11 +13,12 @@ import (
 	"time"
 
 	"github.com/zencefilefendi/mnemosyne/internal/model"
+	"github.com/zencefilefendi/mnemosyne/internal/redact"
 	"modernc.org/sqlite"
 	sqlite3 "modernc.org/sqlite/lib"
 )
 
-const schemaVersion = 3
+const schemaVersion = 4
 
 // SchemaVersion is the database schema this build reads and writes.
 const SchemaVersion = schemaVersion
@@ -28,6 +29,8 @@ type Store struct {
 	root     string
 	path     string
 	writable bool
+	// redactor removes credentials before storage; nil when disabled by policy.
+	redactor *redact.Redactor
 }
 
 // Retaining WAL sidecars lets later mode=ro readers open the database without
@@ -216,7 +219,7 @@ func Init(ctx context.Context, root string) (model.Project, error) {
 		if objects != 0 {
 			return model.Project{}, fmt.Errorf("database belongs to another application: %w", model.ErrInvalid)
 		}
-		if _, err := tx.ExecContext(ctx, schema+schemaV2+schemaV3); err != nil {
+		if _, err := tx.ExecContext(ctx, schema+schemaV2+schemaV3+schemaV4); err != nil {
 			return model.Project{}, fmt.Errorf("initialize database schema: %w: %w", model.ErrInvalid, err)
 		}
 		if _, err := tx.ExecContext(ctx, "INSERT INTO project (singleton, id, created_at) VALUES (1, ?, ?)", model.NewID(), model.Now()); err != nil {
@@ -230,6 +233,10 @@ func Init(ctx context.Context, root string) (model.Project, error) {
 		return model.Project{}, fmt.Errorf("commit initialization: %w", err)
 	}
 	if err := s.migrate(ctx); err != nil {
+		return model.Project{}, err
+	}
+	// Create the redaction key with the project, before any capture.
+	if _, err := loadRedactor(root, true); err != nil {
 		return model.Project{}, err
 	}
 	if err := s.validateSchema(ctx); err != nil {
@@ -307,6 +314,10 @@ func Open(ctx context.Context, root string, writable bool) (*Store, error) {
 			s.Close()
 			return nil, err
 		}
+		if s.redactor, err = loadRedactor(root, true); err != nil {
+			s.Close()
+			return nil, err
+		}
 	}
 	if err := s.validateSchema(ctx); err != nil {
 		s.Close()
@@ -362,6 +373,8 @@ func (s *Store) validateSchema(ctx context.Context) error {
 		"SELECT " + actionKeyedColumns + ", anchor, search_text FROM action_observations LIMIT 0",
 		"SELECT rowid FROM action_search LIMIT 0",
 		"SELECT name, sequence FROM spool_receipts LIMIT 0",
+		"SELECT sequence, hash FROM event_chain LIMIT 0",
+		"SELECT sequence, detector, fingerprint FROM event_redactions LIMIT 0",
 	} {
 		rows, err := s.db.QueryContext(ctx, query)
 		if err != nil {

@@ -231,6 +231,14 @@ var migrations = map[int]func(context.Context, *sql.Tx) error{
 		_, err := tx.ExecContext(ctx, schemaV3)
 		return err
 	},
+	// Existing events are chained as recorded; history is never rewritten,
+	// so events captured before redaction existed stay unredacted.
+	3: func(ctx context.Context, tx *sql.Tx) error {
+		if _, err := tx.ExecContext(ctx, schemaV4); err != nil {
+			return err
+		}
+		return sealExistingEvents(ctx, tx)
+	},
 }
 
 // migrate upgrades an older schema in place after writing a standalone backup next to

@@ -142,6 +142,10 @@ func (a *App) execute(ctx context.Context, args []string) (int, error) {
 		return 0, a.backup(ctx, args)
 	case "drain":
 		return 0, a.drain(ctx, args)
+	case "verify":
+		return a.verify(ctx, args)
+	case "checkpoint":
+		return 0, a.checkpoint(ctx, args)
 	case "migrate":
 		if len(args) != 0 {
 			return 0, usage("migrate takes no arguments")
