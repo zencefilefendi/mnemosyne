@@ -70,7 +70,7 @@ func (a *App) cost(ctx context.Context, args []string) error {
 	fmt.Fprintf(&b, "Valuation: %s  pricing_at=%s\n", report.PricingBasis, knownText(report.PricingAt))
 	b.WriteString("API-equivalent estimate, not a verified bill or subscription spend.\n")
 	for _, rate := range report.AppliedRates {
-		fmt.Fprintf(&b, "Rate %s: %s/%s tier=%s %s per million input=%s cache_read=%s cache_write=%s output=%s\n", terminalText(rate.ID, false), terminalText(rate.Provider, false), terminalText(rate.Model, false), terminalText(rate.ServiceTier, false), terminalText(rate.Currency, false), costRate(rate.Input), costRate(rate.CacheRead), costRate(rate.CacheWrite), costRate(rate.Output))
+		fmt.Fprintf(&b, "Rate %s: %s/%s tier=%s %s per million input=%s cache_read=%s cache_write=%s cache_write_1h=%s output=%s\n", terminalText(rate.ID, false), terminalText(rate.Provider, false), terminalText(rate.Model, false), terminalText(rate.ServiceTier, false), terminalText(rate.Currency, false), costRate(rate.Input), costRate(rate.CacheRead), costRate(rate.CacheWrite), costRate(rate.CacheWrite1h), costRate(rate.Output))
 		fmt.Fprintf(&b, "  Effective: %s until=%s source=%s retrieved=%s\n", terminalText(rate.EffectiveFrom, false), knownText(rate.EffectiveUntil), terminalText(rate.Source, false), terminalText(rate.RetrievedAt, false))
 		fmt.Fprintf(&b, "  Input context: min=%d max=%s (inclusive)\n", rate.ContextMin, costToken(rate.ContextMax))
 	}
@@ -94,7 +94,7 @@ func (a *App) cost(ctx context.Context, args []string) error {
 			}
 			b.WriteByte('\n')
 			if row.Usage != nil {
-				fmt.Fprintf(&b, "  Tokens: input=%s cache_read=%s cache_write=%s output=%s reasoning=%s (subset, not added)\n", costToken(row.Usage.Input), costToken(row.Usage.CacheRead), costToken(row.Usage.CacheWrite), costToken(row.Usage.Output), costToken(row.Usage.Reasoning))
+				fmt.Fprintf(&b, "  Tokens: input=%s cache_read=%s cache_write=%s cache_write_1h=%s output=%s reasoning=%s (subset, not added)\n", costToken(row.Usage.Input), costToken(row.Usage.CacheRead), costToken(row.Usage.CacheWrite), costToken(row.Usage.CacheWrite1h), costToken(row.Usage.Output), costToken(row.Usage.Reasoning))
 			}
 			if row.ReportedCost != "" {
 				fmt.Fprintf(&b, "  Producer-reported cost: %s (currency/authority unverified)\n", terminalText(row.ReportedCost, false))
@@ -150,7 +150,7 @@ func writeCostGroup(b *strings.Builder, label string, g cost.Group) {
 	c := g.Coverage
 	fmt.Fprintf(b, "  Coverage: responses=%d aggregate_turns=%d request_observations=%d with_usage=%d missing_usage=%d\n", c.Responses, c.AggregateTurns, c.RequestObservations, c.WithUsage, c.MissingUsage)
 	fmt.Fprintf(b, "  Pricing: priced=%d partial=%d unpriced=%d conflicts=%d assumed=%d uncertain_identity=%d reported_cost_records=%d\n", c.Priced, c.Partial, c.Unpriced, c.Conflicts, c.Assumed, c.UncertainIdentity, c.ReportedCostRecords)
-	fmt.Fprintf(b, "  Known token subtotals: input=%s cache_read=%s cache_write=%s output=%s (unknowns excluded)\n", g.KnownTokens.Input, g.KnownTokens.CacheRead, g.KnownTokens.CacheWrite, g.KnownTokens.Output)
+	fmt.Fprintf(b, "  Known token subtotals: input=%s cache_read=%s cache_write=%s cache_write_1h=%s output=%s (unknowns excluded)\n", g.KnownTokens.Input, g.KnownTokens.CacheRead, g.KnownTokens.CacheWrite, g.KnownTokens.CacheWrite1h, g.KnownTokens.Output)
 	for _, assumption := range g.Assumptions {
 		fmt.Fprintf(b, "  Valuation assumption %s: %d record(s)\n", terminalText(assumption.Issue, false), assumption.Records)
 	}

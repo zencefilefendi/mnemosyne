@@ -62,6 +62,13 @@ func Normalize(harness, sessionID string, raw []byte) (model.Input, error) {
 				in.ToolName = first(in.ToolName, text(item, "tool"))
 			}
 		}
+	} else if harness == "claude" {
+		in.Type = first(text(event, "hook_event_name"), in.Type)
+		in.SourceSessionID = text(event, "session_id")
+		in.AgentID = text(event, "agent_id")
+		in.TurnID = text(event, "prompt_id")
+		in.ToolCallID = text(event, "tool_use_id")
+		in.ToolName = text(event, "tool_name")
 	} else if harness == "omp" || harness == "pi" {
 		in.SourceSessionID = first(text(event, "source_session_id"), text(event, "sessionId"), in.SourceSessionID)
 		in.AgentID = first(text(event, "agent_id"), in.AgentID)

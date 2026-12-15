@@ -26,14 +26,14 @@ func (a *App) launch(ctx context.Context, args []string) (int, error) {
 		args = args[1:]
 	}
 	if len(args) == 0 {
-		return 0, usage("run requires -- pi|omp|codex [ARGS...]")
+		return 0, usage("run requires -- pi|omp|codex|claude [ARGS...]")
 	}
 	if a.json {
 		return 0, usage("run forwards child stdout; use codex exec --json for structured events, not global --json")
 	}
 	name := filepath.Base(args[0])
-	if name != "omp" && name != "codex" && name != "pi" {
-		return 0, usage("run supports pi, omp and codex; use ingest for custom harnesses")
+	if name != "omp" && name != "codex" && name != "pi" && name != "claude" {
+		return 0, usage("run supports pi, omp, codex and claude; use ingest for custom harnesses")
 	}
 	bin, err := exec.LookPath(args[0])
 	if err != nil {
@@ -81,8 +81,8 @@ func (a *App) launch(ctx context.Context, args []string) (int, error) {
 		captureMode = "codex exec JSONL"
 	}
 	recordedArgs := args
-	if name == "pi" {
-		// Keep prompts and API keys in Pi argv out of the launch event.
+	if name == "pi" || name == "claude" {
+		// Keep prompts and API keys in argv out of the launch event.
 		recordedArgs = []string{name}
 	}
 	payload, err := json.Marshal(map[string]any{"command": recordedArgs, "working_directory": cwd, "capture": captureMode, "started_at": session.StartedAt, "recorder_version": a.version})

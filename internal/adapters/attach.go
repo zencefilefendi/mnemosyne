@@ -27,6 +27,48 @@ var codexEvents = []string{
 	"PostCompact", "PreModelRequest", "PostModelRequest",
 }
 
+// Claude Code hook events observed from Claude Code 2.1.x. Matcher-less
+// groups apply to every tool. Notification is omitted: it carries UI text only.
+var claudeEvents = []string{
+	"SessionStart", "SessionEnd", "UserPromptSubmit", "PreToolUse", "PermissionRequest",
+	"PostToolUse", "PostToolUseFailure", "SubagentStart", "SubagentStop", "Stop", "PreCompact",
+}
+
+type hookSpec struct {
+	dir, file string
+	events    []string
+}
+
+var hookSpecs = map[string]hookSpec{
+	"codex": {".codex", "hooks.json", codexEvents},
+	// settings.local.json is Claude Code's per-machine, uncommitted layer.
+	"claude": {".claude", "settings.local.json", claudeEvents},
+}
+
+// hookCommand creates the pending receipt before invoking the recorder: a
+// missing executable or a hook killed at its deadline must remain incomplete.
+// Claude Code treats exit status 2 as "block this action", so a recorder
+// failure there is always reported as 1: capture must never steer the agent.
+func hookCommand(harness, executable, root string) string {
+	failure := `"$status"`
+	if harness == "claude" {
+		failure = "1"
+	}
+	return hookMarker + `pending=
+if [ -n "${MNEMO_CAPTURE_STATUS_DIR:-}" ]; then
+  pending=$(mktemp "${MNEMO_CAPTURE_STATUS_DIR}/` + harness + `.XXXXXXXXXX") || exit 1
+fi
+` + shellQuote(executable) + " --project " + shellQuote(root) + ` hook ` + harness + ` >/dev/null
+status=$?
+if [ "$status" -ne 0 ]; then
+  exit ` + failure + `
+fi
+if [ -n "$pending" ]; then
+  rm -f -- "$pending" || exit 1
+fi
+exit 0`
+}
+
 // Attach changes project files only. It never writes trust decisions or enables
 // globally disabled hooks; Codex must admit project configuration itself.
 func Attach(root, harness, executable string) (string, error) {
@@ -69,11 +111,18 @@ func Attach(root, harness, executable string) (string, error) {
 			}
 		}
 		return path, nil
-	case "codex":
-		if err := ensureLocalDir(root, ".codex"); err != nil {
+	case "codex", "claude":
+		spec := hookSpecs[harness]
+		if err := ensureLocalDir(root, spec.dir); err != nil {
 			return "", err
 		}
-		path := filepath.Join(root, ".codex", "hooks.json")
+		if harness == "claude" {
+			// The hook command embeds machine-specific paths: keep it out of git.
+			if err := ensureIgnored(root, spec.dir+"/"+spec.file); err != nil {
+				return "", err
+			}
+		}
+		path := filepath.Join(root, spec.dir, spec.file)
 		existing, err := readLocal(path)
 		if err != nil {
 			return "", err
@@ -82,19 +131,8 @@ func Attach(root, harness, executable string) (string, error) {
 		if err != nil {
 			return "", fmt.Errorf("%s: %w", path, err)
 		}
-		// Create the pending receipt before invoking the recorder: a missing
-		// executable or a hook killed at its deadline must remain incomplete.
-		command := hookMarker + `pending=
-if [ -n "${MNEMO_CAPTURE_STATUS_DIR:-}" ]; then
-  pending=$(mktemp "${MNEMO_CAPTURE_STATUS_DIR}/codex.XXXXXXXXXX") || exit 1
-fi
-` + shellQuote(executable) + " --project " + shellQuote(root) + ` hook codex
-status=$?
-if [ "$status" -eq 0 ] && [ -n "$pending" ]; then
-  rm -f -- "$pending" || exit 1
-fi
-exit "$status"`
-		for _, event := range codexEvents {
+		command := hookCommand(harness, executable, root)
+		for _, event := range spec.events {
 			groups, err := cleanGroups(hooks[event])
 			if err != nil {
 				return "", fmt.Errorf("%s %s: %w", path, event, err)
@@ -102,6 +140,11 @@ exit "$status"`
 			timeout := 10
 			if event == "SessionEnd" || event == "Interrupt" {
 				timeout = 3
+			}
+			if harness == "claude" && (event == "Stop" || event == "SubagentStop" || event == "SessionEnd") {
+				// These also harvest transcript usage; SessionEnd still runs
+				// during shutdown, so allow it the same budget.
+				timeout = 15
 			}
 			group, _ := json.Marshal(map[string]any{"hooks": []any{map[string]any{"type": "command", "command": command, "timeout": timeout}}})
 			groups = append(groups, group)
@@ -187,9 +230,10 @@ func Inspect(root, harness string) (map[string]any, error) {
 		if harness == "pi" {
 			result["trust_required"] = true
 		}
-	case "codex":
-		path := filepath.Join(root, ".codex", "hooks.json")
-		if err := inspectLocalParents(root, ".codex"); err != nil {
+	case "codex", "claude":
+		spec := hookSpecs[harness]
+		path := filepath.Join(root, spec.dir, spec.file)
+		if err := inspectLocalParents(root, spec.dir); err != nil {
 			return nil, err
 		}
 		result["path"] = path
@@ -202,7 +246,7 @@ func Inspect(root, harness string) (map[string]any, error) {
 			return nil, err
 		}
 		configured := []string{}
-		for _, event := range codexEvents {
+		for _, event := range spec.events {
 			var groups []json.RawMessage
 			if err := json.Unmarshal(hooks[event], &groups); len(hooks[event]) > 0 && err != nil {
 				return nil, err
@@ -228,8 +272,8 @@ func Inspect(root, harness string) (map[string]any, error) {
 			}
 		}
 		result["configured_events"] = configured
-		result["configured"] = len(configured) == len(codexEvents)
-		result["trust_required"] = true
+		result["configured"] = len(configured) == len(spec.events)
+		result["trust_required"] = harness == "codex"
 	default:
 		return nil, fmt.Errorf("%w: unsupported harness %q", model.ErrInvalid, harness)
 	}

@@ -27,8 +27,13 @@ import (
 // https://developers.openai.com/api/docs/pricing
 // https://developers.openai.com/api/docs/models/gpt-6.1-sol
 // https://developers.openai.com/api/reference/resources/responses/methods/create
+// Anthropic rates are copied from the pricing page on retrieval and, like Sol,
+// are known only from retrieval onward. Long context is flat except Haiku 5.5,
+// whose prompts over 100,000 tokens (input + cache reads + cache writes) use
+// the higher row. 1-hour cache writes have their own rate.
+// https://platform.claude.com/docs/en/about-claude/pricing
 const embeddedCatalog = `{
-  "version": "openai-standard-known-2026-11-17",
+  "version": "standard-known-2026-12-15",
   "rates": [
     {
       "id": "openai-gpt-4.1-mini-default-2025-04-14",
@@ -87,6 +92,278 @@ const embeddedCatalog = `{
       "cache_read_per_million": "0.20",
       "cache_write_per_million": null,
       "output_per_million": "15"
+    },
+    {
+      "id": "anthropic-claude-fable-5-2-default-known-2026-12-15",
+      "provider": "anthropic",
+      "model": "claude-fable-5-2",
+      "service_tier": "default",
+      "currency": "USD",
+      "effective_from": "2026-12-15T14:06:20Z",
+      "source": "https://platform.claude.com/docs/en/about-claude/pricing",
+      "retrieved_at": "2026-12-15T14:06:20Z",
+      "input_per_million": "8",
+      "cache_read_per_million": "0.20",
+      "cache_write_per_million": "10",
+      "cache_write_1h_per_million": "16",
+      "output_per_million": "40"
+    },
+    {
+      "id": "anthropic-claude-mythos-5-2-default-known-2026-12-15",
+      "provider": "anthropic",
+      "model": "claude-mythos-5-2",
+      "service_tier": "default",
+      "currency": "USD",
+      "effective_from": "2026-12-15T14:06:20Z",
+      "source": "https://platform.claude.com/docs/en/about-claude/pricing",
+      "retrieved_at": "2026-12-15T14:06:20Z",
+      "input_per_million": "8",
+      "cache_read_per_million": "0.20",
+      "cache_write_per_million": "10",
+      "cache_write_1h_per_million": "16",
+      "output_per_million": "40"
+    },
+    {
+      "id": "anthropic-claude-fable-5-1-default-known-2026-12-15",
+      "provider": "anthropic",
+      "model": "claude-fable-5-1",
+      "service_tier": "default",
+      "currency": "USD",
+      "effective_from": "2026-12-15T14:06:20Z",
+      "source": "https://platform.claude.com/docs/en/about-claude/pricing",
+      "retrieved_at": "2026-12-15T14:06:20Z",
+      "input_per_million": "10",
+      "cache_read_per_million": "0.25",
+      "cache_write_per_million": "12.50",
+      "cache_write_1h_per_million": "20",
+      "output_per_million": "50"
+    },
+    {
+      "id": "anthropic-claude-mythos-5-1-default-known-2026-12-15",
+      "provider": "anthropic",
+      "model": "claude-mythos-5-1",
+      "service_tier": "default",
+      "currency": "USD",
+      "effective_from": "2026-12-15T14:06:20Z",
+      "source": "https://platform.claude.com/docs/en/about-claude/pricing",
+      "retrieved_at": "2026-12-15T14:06:20Z",
+      "input_per_million": "10",
+      "cache_read_per_million": "0.25",
+      "cache_write_per_million": "12.50",
+      "cache_write_1h_per_million": "20",
+      "output_per_million": "50"
+    },
+    {
+      "id": "anthropic-claude-fable-5-default-known-2026-12-15",
+      "provider": "anthropic",
+      "model": "claude-fable-5",
+      "service_tier": "default",
+      "currency": "USD",
+      "effective_from": "2026-12-15T14:06:20Z",
+      "source": "https://platform.claude.com/docs/en/about-claude/pricing",
+      "retrieved_at": "2026-12-15T14:06:20Z",
+      "input_per_million": "10",
+      "cache_read_per_million": "1",
+      "cache_write_per_million": "12.50",
+      "cache_write_1h_per_million": "20",
+      "output_per_million": "50"
+    },
+    {
+      "id": "anthropic-claude-mythos-5-default-known-2026-12-15",
+      "provider": "anthropic",
+      "model": "claude-mythos-5",
+      "service_tier": "default",
+      "currency": "USD",
+      "effective_from": "2026-12-15T14:06:20Z",
+      "source": "https://platform.claude.com/docs/en/about-claude/pricing",
+      "retrieved_at": "2026-12-15T14:06:20Z",
+      "input_per_million": "10",
+      "cache_read_per_million": "1",
+      "cache_write_per_million": "12.50",
+      "cache_write_1h_per_million": "20",
+      "output_per_million": "50"
+    },
+    {
+      "id": "anthropic-claude-opus-5-5-default-known-2026-12-15",
+      "provider": "anthropic",
+      "model": "claude-opus-5-5",
+      "service_tier": "default",
+      "currency": "USD",
+      "effective_from": "2026-12-15T14:06:20Z",
+      "source": "https://platform.claude.com/docs/en/about-claude/pricing",
+      "retrieved_at": "2026-12-15T14:06:20Z",
+      "input_per_million": "4",
+      "cache_read_per_million": "0.20",
+      "cache_write_per_million": "5",
+      "cache_write_1h_per_million": "8",
+      "output_per_million": "20"
+    },
+    {
+      "id": "anthropic-claude-opus-5-default-known-2026-12-15",
+      "provider": "anthropic",
+      "model": "claude-opus-5",
+      "service_tier": "default",
+      "currency": "USD",
+      "effective_from": "2026-12-15T14:06:20Z",
+      "source": "https://platform.claude.com/docs/en/about-claude/pricing",
+      "retrieved_at": "2026-12-15T14:06:20Z",
+      "input_per_million": "5",
+      "cache_read_per_million": "0.50",
+      "cache_write_per_million": "6.25",
+      "cache_write_1h_per_million": "10",
+      "output_per_million": "25"
+    },
+    {
+      "id": "anthropic-claude-opus-4-8-default-known-2026-12-15",
+      "provider": "anthropic",
+      "model": "claude-opus-4-8",
+      "service_tier": "default",
+      "currency": "USD",
+      "effective_from": "2026-12-15T14:06:20Z",
+      "source": "https://platform.claude.com/docs/en/about-claude/pricing",
+      "retrieved_at": "2026-12-15T14:06:20Z",
+      "input_per_million": "5",
+      "cache_read_per_million": "0.50",
+      "cache_write_per_million": "6.25",
+      "cache_write_1h_per_million": "10",
+      "output_per_million": "25"
+    },
+    {
+      "id": "anthropic-claude-opus-4-7-default-known-2026-12-15",
+      "provider": "anthropic",
+      "model": "claude-opus-4-7",
+      "service_tier": "default",
+      "currency": "USD",
+      "effective_from": "2026-12-15T14:06:20Z",
+      "source": "https://platform.claude.com/docs/en/about-claude/pricing",
+      "retrieved_at": "2026-12-15T14:06:20Z",
+      "input_per_million": "5",
+      "cache_read_per_million": "0.50",
+      "cache_write_per_million": "6.25",
+      "cache_write_1h_per_million": "10",
+      "output_per_million": "25"
+    },
+    {
+      "id": "anthropic-claude-opus-4-6-default-known-2026-12-15",
+      "provider": "anthropic",
+      "model": "claude-opus-4-6",
+      "service_tier": "default",
+      "currency": "USD",
+      "effective_from": "2026-12-15T14:06:20Z",
+      "source": "https://platform.claude.com/docs/en/about-claude/pricing",
+      "retrieved_at": "2026-12-15T14:06:20Z",
+      "input_per_million": "5",
+      "cache_read_per_million": "0.50",
+      "cache_write_per_million": "6.25",
+      "cache_write_1h_per_million": "10",
+      "output_per_million": "25"
+    },
+    {
+      "id": "anthropic-claude-sonnet-5-5-default-known-2026-12-15",
+      "provider": "anthropic",
+      "model": "claude-sonnet-5-5",
+      "service_tier": "default",
+      "currency": "USD",
+      "effective_from": "2026-12-15T14:06:20Z",
+      "source": "https://platform.claude.com/docs/en/about-claude/pricing",
+      "retrieved_at": "2026-12-15T14:06:20Z",
+      "input_per_million": "2",
+      "cache_read_per_million": "0.10",
+      "cache_write_per_million": "2.50",
+      "cache_write_1h_per_million": "4",
+      "output_per_million": "10"
+    },
+    {
+      "id": "anthropic-claude-sonnet-5-default-known-2026-12-15",
+      "provider": "anthropic",
+      "model": "claude-sonnet-5",
+      "service_tier": "default",
+      "currency": "USD",
+      "effective_from": "2026-12-15T14:06:20Z",
+      "source": "https://platform.claude.com/docs/en/about-claude/pricing",
+      "retrieved_at": "2026-12-15T14:06:20Z",
+      "input_per_million": "2",
+      "cache_read_per_million": "0.20",
+      "cache_write_per_million": "2.50",
+      "cache_write_1h_per_million": "4",
+      "output_per_million": "10"
+    },
+    {
+      "id": "anthropic-claude-sonnet-4-6-default-known-2026-12-15",
+      "provider": "anthropic",
+      "model": "claude-sonnet-4-6",
+      "service_tier": "default",
+      "currency": "USD",
+      "effective_from": "2026-12-15T14:06:20Z",
+      "source": "https://platform.claude.com/docs/en/about-claude/pricing",
+      "retrieved_at": "2026-12-15T14:06:20Z",
+      "input_per_million": "3",
+      "cache_read_per_million": "0.30",
+      "cache_write_per_million": "3.75",
+      "cache_write_1h_per_million": "6",
+      "output_per_million": "15"
+    },
+    {
+      "id": "anthropic-claude-haiku-4-5-default-known-2026-12-15",
+      "provider": "anthropic",
+      "model": "claude-haiku-4-5",
+      "service_tier": "default",
+      "currency": "USD",
+      "effective_from": "2026-12-15T14:06:20Z",
+      "source": "https://platform.claude.com/docs/en/about-claude/pricing",
+      "retrieved_at": "2026-12-15T14:06:20Z",
+      "input_per_million": "1",
+      "cache_read_per_million": "0.10",
+      "cache_write_per_million": "1.25",
+      "cache_write_1h_per_million": "2",
+      "output_per_million": "5"
+    },
+    {
+      "id": "anthropic-claude-haiku-4-5-20251001-default-known-2026-12-15",
+      "provider": "anthropic",
+      "model": "claude-haiku-4-5-20251001",
+      "service_tier": "default",
+      "currency": "USD",
+      "effective_from": "2026-12-15T14:06:20Z",
+      "source": "https://platform.claude.com/docs/en/about-claude/pricing",
+      "retrieved_at": "2026-12-15T14:06:20Z",
+      "input_per_million": "1",
+      "cache_read_per_million": "0.10",
+      "cache_write_per_million": "1.25",
+      "cache_write_1h_per_million": "2",
+      "output_per_million": "5"
+    },
+    {
+      "id": "anthropic-claude-haiku-5-5-default-short-known-2026-12-15",
+      "provider": "anthropic",
+      "model": "claude-haiku-5-5",
+      "service_tier": "default",
+      "currency": "USD",
+      "effective_from": "2026-12-15T14:06:20Z",
+      "context_max_tokens": 100000,
+      "source": "https://platform.claude.com/docs/en/about-claude/pricing",
+      "retrieved_at": "2026-12-15T14:06:20Z",
+      "input_per_million": "0.10",
+      "cache_read_per_million": "0.01",
+      "cache_write_per_million": "0.125",
+      "cache_write_1h_per_million": "0.20",
+      "output_per_million": "0.50"
+    },
+    {
+      "id": "anthropic-claude-haiku-5-5-default-long-known-2026-12-15",
+      "provider": "anthropic",
+      "model": "claude-haiku-5-5",
+      "service_tier": "default",
+      "currency": "USD",
+      "effective_from": "2026-12-15T14:06:20Z",
+      "context_min_tokens": 100001,
+      "source": "https://platform.claude.com/docs/en/about-claude/pricing",
+      "retrieved_at": "2026-12-15T14:06:20Z",
+      "input_per_million": "0.50",
+      "cache_read_per_million": "0.05",
+      "cache_write_per_million": "0.625",
+      "cache_write_1h_per_million": "1",
+      "output_per_million": "2.50"
     }
   ]
 }`
@@ -236,7 +513,7 @@ func validateCatalog(catalog Catalog) error {
 		if rate.ContextMin < 0 || (rate.ContextMax != nil && (*rate.ContextMax < 0 || *rate.ContextMax < rate.ContextMin)) {
 			return fmt.Errorf("rate %d requires nonnegative inclusive context bounds with min <= max", index)
 		}
-		for _, value := range []*string{rate.Input, rate.CacheRead, rate.CacheWrite, rate.Output} {
+		for _, value := range []*string{rate.Input, rate.CacheRead, rate.CacheWrite, rate.CacheWrite1h, rate.Output} {
 			if value != nil {
 				if _, ok := decimal(*value); !ok {
 					return fmt.Errorf("rate %d has invalid nonnegative decimal price", index)
@@ -327,7 +604,7 @@ func Price(record Record, catalog Catalog) Estimate {
 		return estimate
 	}
 	usage := record.Usage
-	for _, count := range []*int64{usage.Input, usage.CacheRead, usage.CacheWrite, usage.Output, usage.Reasoning} {
+	for _, count := range []*int64{usage.Input, usage.CacheRead, usage.CacheWrite, usage.CacheWrite1h, usage.Output, usage.Reasoning} {
 		if count != nil && *count < 0 {
 			estimate.Issues = append(estimate.Issues, "invalid_usage")
 			return estimate
@@ -350,7 +627,11 @@ func Price(record Record, catalog Catalog) Estimate {
 	// short tier from only the known portion of input, or wrap an integer sum.
 	var context int64
 	contextKnown, contextOverflow := true, false
-	for _, count := range []*int64{usage.Input, usage.CacheRead, usage.CacheWrite} {
+	contextParts := []*int64{usage.Input, usage.CacheRead, usage.CacheWrite}
+	if usage.CacheWrite1h != nil {
+		contextParts = append(contextParts, usage.CacheWrite1h)
+	}
+	for _, count := range contextParts {
 		if count == nil {
 			contextKnown = false
 			continue
@@ -408,7 +689,8 @@ func Price(record Record, catalog Catalog) Estimate {
 	}
 	for _, issue := range record.Issues {
 		switch issue {
-		case "unsupported_orchestration", "unsupported_server_usage", "unsupported_credits", "unsupported_cache_ttl", "unsupported_usage_fields", "unsupported_premium_requests":
+		case "unsupported_orchestration", "unsupported_server_usage", "unsupported_credits", "unsupported_cache_ttl", "unsupported_usage_fields", "unsupported_premium_requests",
+			"unsupported_speed_premium", "unsupported_inference_geo", "unsupported_fallback_credit":
 			complete = false
 			estimate.Issues = append(estimate.Issues, issue)
 		}
@@ -422,6 +704,14 @@ func Price(record Record, catalog Catalog) Estimate {
 		{"cache_read", usage.CacheRead, selected.CacheRead},
 		{"cache_write", usage.CacheWrite, selected.CacheWrite},
 		{"output", usage.Output, selected.Output},
+	}
+	if usage.CacheWrite1h != nil {
+		// Absent means the producer does not split TTLs, not unknown usage.
+		categories = append(categories, struct {
+			name  string
+			count *int64
+			rate  *string
+		}{"cache_write_1h", usage.CacheWrite1h, selected.CacheWrite1h})
 	}
 	million := big.NewRat(1000000, 1)
 	for _, category := range categories {

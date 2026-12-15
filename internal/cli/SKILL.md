@@ -257,7 +257,7 @@ distinct from missing output. show reports a known process exit code or unknown.
 ## Writes and authorization
 
 Writes require user authorization to capture, configure, or export evidence:
-- init: creates private SQLite state, adds .mnemo/ to .gitignore, installs the project skill and configures future capture for Pi, omp and Codex on PATH. Use init --storage-only for database setup alone.
+- init: creates private SQLite state, adds .mnemo/ to .gitignore, installs the project skill and configures future capture for Pi, omp, Codex and Claude Code on PATH (Claude Code: hooks in .claude/settings.local.json; token usage is read from the transcript on Stop, SubagentStop, PreCompact and SessionEnd; actions use channel claude_hook, and PostToolUseFailure marks tool_error=true). Use init --storage-only for database setup alone.
 - attach pi|omp|codex: changes project-local harness config; preserves other hooks.
 - run -- pi|omp|codex ARGS (Pi records user prompts, tool arguments, final results and model usage by default; MNEMO_PI_TOOLS=0 keeps metadata only unless MNEMO_PI_PROMPTS=1 or MNEMO_PI_USAGE=1 overrides it): launches a real agent and records exposed evidence;
   may configure project hooks. Codex hooks must be reviewed and trusted in /hooks.

@@ -35,6 +35,12 @@ func PrepareProject(root string) error {
 	if err != nil {
 		return err
 	}
+	return ensureIgnored(root, ".mnemo/")
+}
+
+// ensureIgnored appends entry to the project .gitignore unless the entry, or
+// its root-anchored spelling, is already listed. Existing line endings are kept.
+func ensureIgnored(root, entry string) error {
 	path := filepath.Join(root, ".gitignore")
 	data, err := readLocal(path)
 	if err != nil {
@@ -42,7 +48,7 @@ func PrepareProject(root string) error {
 	}
 	for _, line := range strings.Split(string(data), "\n") {
 		switch strings.TrimSuffix(line, "\r") {
-		case ".mnemo/", "/.mnemo/":
+		case entry, "/" + entry:
 			return nil
 		}
 	}
@@ -50,7 +56,7 @@ func PrepareProject(root string) error {
 	if bytes.Contains(data, []byte("\r\n")) {
 		newline = "\r\n"
 	}
-	addition := ".mnemo/" + newline
+	addition := entry + newline
 	if len(data) > 0 && data[len(data)-1] != '\n' {
 		addition = newline + addition
 	}
@@ -86,7 +92,7 @@ func SetupProject(root, bin string) (SetupResult, error) {
 	} else if string(data) != skillStub {
 		return result, fmt.Errorf("%w: refusing to overwrite existing skill %s", model.ErrConflict, path)
 	}
-	for _, name := range []string{"pi", "omp", "codex"} {
+	for _, name := range []string{"pi", "omp", "codex", "claude"} {
 		if _, err := exec.LookPath(name); err != nil {
 			continue
 		}

@@ -45,6 +45,21 @@ func costProjection(scope string) string {
 	for _, field := range []string{"input_tokens", "cached_input_tokens", "output_tokens"} {
 		number(field, "$.usage."+field)
 	}
+	// Claude Code assistant_usage: Anthropic Messages API usage, verbatim.
+	text("message_id", "$.message_id")
+	text("claude_tier", "$.usage.service_tier")
+	text("claude_speed", "$.usage.speed")
+	text("claude_geo", "$.usage.inference_geo")
+	for _, field := range []string{"cache_read_input_tokens", "cache_creation_input_tokens"} {
+		number(field, "$.usage."+field)
+	}
+	number("ephemeral_5m", "$.usage.cache_creation.ephemeral_5m_input_tokens")
+	number("ephemeral_1h", "$.usage.cache_creation.ephemeral_1h_input_tokens")
+	number("thinking_tokens", "$.usage.output_tokens_details.thinking_tokens")
+	fields = append(fields,
+		`'claude_server_use',EXISTS (SELECT 1 FROM json_each(body,'$.usage.server_tool_use') WHERE NOT (type = 'integer' AND value = 0))`,
+		`'claude_fallback_credit',coalesce(json_type(body,'$.usage.fallback_credit'),'null') <> 'null'`,
+		`'unknown_claude_usage',EXISTS (SELECT 1 FROM json_each(body,'$.usage') WHERE key NOT IN ('input_tokens','output_tokens','cache_read_input_tokens','cache_creation_input_tokens','cache_creation','output_tokens_details','server_tool_use','service_tier','inference_geo','iterations','speed','fallback_credit'))`)
 	for _, field := range []string{"orchestration", "server", "credits", "cttl", "premiumRequests"} {
 		present := "json_type(body,'$.message.usage." + field + "') IS NOT NULL"
 		if field == "premiumRequests" {
@@ -84,7 +99,8 @@ func costProjection(scope string) string {
  OR (type IN ('turn_end','agent_end') AND json_type(body,'$.usage') IS NOT NULL)))
  OR (harness = 'codex' AND (type IN ('turn.started','turn.completed','turn.failed','turn.aborted') OR json_type(body,'$.hook_event_name') IS NOT NULL OR json_type(body,'$.usage') IS NOT NULL))
  OR (harness = 'pi' AND type = 'message_end' AND json_extract(body,'$.message.role') = 'assistant')
- OR (harness NOT IN ('omp','codex','pi') AND (sequence = first_sequence OR json_type(body,'$.usage') IS NOT NULL OR json_type(body,'$.message.usage') IS NOT NULL))
+ OR (harness = 'claude' AND type = 'assistant_usage')
+ OR (harness NOT IN ('omp','codex','pi','claude') AND (sequence = first_sequence OR json_type(body,'$.usage') IS NOT NULL OR json_type(body,'$.message.usage') IS NOT NULL))
  ORDER BY sequence`
 }
 
@@ -293,6 +309,9 @@ func (o costObservation) record() cost.Record {
 		r.Usage.CacheWrite = &zero
 		return r
 	}
+	if o.harness == "claude" && o.Type == "assistant_usage" {
+		return o.claudeRecord(r)
+	}
 	if o.harness == "omp" && (o.Type == "before_provider_request" || o.Type == "after_provider_response") {
 		r.RequestedModel = o.text("request_model")
 		costIssue(&r, "unresolved_request_observation")
@@ -304,8 +323,81 @@ func (o costObservation) record() cost.Record {
 	if o.harness == "codex" {
 		costIssue(&r, "codex_hook_usage_unsupported")
 	}
-	if o.harness != "omp" && o.harness != "codex" && o.harness != "pi" {
+	if o.harness != "omp" && o.harness != "codex" && o.harness != "pi" && o.harness != "claude" {
 		costIssue(&r, "unsupported_harness")
+	}
+	return r
+}
+
+// claudeRecord prices one Anthropic response from Claude Code's transcript.
+// The message ID is the provider's response identity. Cache writes are split
+// by lifetime only when the per-TTL breakdown adds up to the reported total;
+// otherwise their lifetime, and so their price, is unknown.
+func (o costObservation) claudeRecord(r cost.Record) cost.Record {
+	r.Scope, r.State, r.Provider = "response", "completed", "anthropic"
+	r.Model, r.ResponseID = o.text("native_model"), o.text("message_id")
+	if r.ResponseID != "" {
+		r.Identity = "stable"
+	} else {
+		costIssue(&r, "uncertain_response_identity")
+	}
+	if r.Model == "" {
+		costIssue(&r, "missing_model")
+	}
+	switch tier := o.text("claude_tier"); tier {
+	case "standard":
+		r.ServiceTier = "default" // Anthropic's undiscounted, unprioritized tier.
+	case "":
+		costIssue(&r, "missing_service_tier")
+	default:
+		r.ServiceTier = tier
+	}
+	if o.text("native_usage_type") != "object" {
+		costIssue(&r, "missing_usage")
+		if o.text("native_usage_type") != "missing" && o.text("native_usage_type") != "null" {
+			r.State = "invalid"
+			costIssue(&r, "invalid_usage")
+		}
+		return r
+	}
+	if o.present("unknown_claude_usage") {
+		costIssue(&r, "unsupported_usage_fields")
+	}
+	if speed := o.text("claude_speed"); speed != "" && speed != "standard" {
+		costIssue(&r, "unsupported_speed_premium")
+	}
+	if geo := o.text("claude_geo"); geo != "" && geo != "global" && geo != "not_available" {
+		costIssue(&r, "unsupported_inference_geo")
+	}
+	if o.present("claude_server_use") {
+		costIssue(&r, "unsupported_server_usage")
+	}
+	if o.present("claude_fallback_credit") {
+		costIssue(&r, "unsupported_fallback_credit")
+	}
+	r.Usage = &cost.Tokens{Input: o.counter(&r, "input_tokens", "input", true),
+		CacheRead: o.counter(&r, "cache_read_input_tokens", "cache_read", true),
+		Output:    o.counter(&r, "output_tokens", "output", true),
+		Reasoning: o.counter(&r, "thinking_tokens", "reasoning", false)}
+	written := o.counter(&r, "cache_creation_input_tokens", "cache_write", true)
+	short := o.counter(&r, "ephemeral_5m", "cache_write", false)
+	long := o.counter(&r, "ephemeral_1h", "cache_write", false)
+	switch {
+	case written == nil:
+	case short != nil && long != nil && *short <= *written && *long == *written-*short:
+		r.Usage.CacheWrite, r.Usage.CacheWrite1h = short, long
+	case short != nil && long != nil:
+		r.State = "invalid"
+		costIssue(&r, "inconsistent_cache_write_ttls")
+	case *written == 0:
+		r.Usage.CacheWrite = written
+	default:
+		r.Usage.CacheWrite = written
+		costIssue(&r, "unsupported_cache_ttl")
+	}
+	if r.Usage.Reasoning != nil && r.Usage.Output != nil && *r.Usage.Reasoning > *r.Usage.Output {
+		r.State = "invalid"
+		costIssue(&r, "reasoning_exceeds_output")
 	}
 	return r
 }
@@ -357,6 +449,7 @@ func mergeCostRecord(dst *cost.Record, src cost.Record) {
 			{"input", &dst.Usage.Input, src.Usage.Input}, {"cache_read", &dst.Usage.CacheRead, src.Usage.CacheRead},
 			{"cache_write", &dst.Usage.CacheWrite, src.Usage.CacheWrite}, {"output", &dst.Usage.Output, src.Usage.Output},
 			{"reasoning", &dst.Usage.Reasoning, src.Usage.Reasoning},
+			{"cache_write_1h", &dst.Usage.CacheWrite1h, src.Usage.CacheWrite1h},
 		} {
 			if *pair.dst != nil && pair.src != nil && **pair.dst != *pair.src {
 				conflict("conflicting_" + pair.name)

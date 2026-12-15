@@ -3,16 +3,21 @@ package cost
 
 import "github.com/zencefilefendi/mnemosyne/internal/model"
 
-const AccountingVersion = "2"
+// 3: Claude Code assistant_usage records and TTL-split cache writes.
+const AccountingVersion = "3"
 
 // Tokens are non-overlapping billable categories. Nil means unknown, not zero.
 // Reasoning is informational and must not be added to Output.
+// CacheWrite holds writes at the provider's default cache lifetime (Anthropic:
+// 5 minutes). CacheWrite1h is set only when a producer reports 1-hour writes
+// separately; they are priced at their own rate, never folded into CacheWrite.
 type Tokens struct {
-	Input      *int64 `json:"input"`
-	CacheRead  *int64 `json:"cache_read"`
-	CacheWrite *int64 `json:"cache_write"`
-	Output     *int64 `json:"output"`
-	Reasoning  *int64 `json:"reasoning,omitempty"`
+	Input        *int64 `json:"input"`
+	CacheRead    *int64 `json:"cache_read"`
+	CacheWrite   *int64 `json:"cache_write"`
+	CacheWrite1h *int64 `json:"cache_write_1h,omitempty"`
+	Output       *int64 `json:"output"`
+	Reasoning    *int64 `json:"reasoning,omitempty"`
 }
 
 // Record represents a reconciled response, an aggregate turn, or an unresolved
@@ -70,7 +75,9 @@ type Rate struct {
 	Input       *string `json:"input_per_million"`
 	CacheRead   *string `json:"cache_read_per_million"`
 	CacheWrite  *string `json:"cache_write_per_million"`
-	Output      *string `json:"output_per_million"`
+	// CacheWrite1h prices 1-hour cache writes; nil leaves them unpriced.
+	CacheWrite1h *string `json:"cache_write_1h_per_million,omitempty"`
+	Output       *string `json:"output_per_million"`
 }
 
 type Catalog struct {

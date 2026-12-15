@@ -155,7 +155,7 @@ test('Pi stores user text and reconciles assistant usage without recording repli
   assert.equal(cost.records[0].usage.reasoning, 3);
   assert.equal(JSON.parse(cost.records[0].reported_cost).totalFromProvider, true);
   assert.equal(cost.summary.coverage.priced, 1);
-  assert.deepEqual(cost.summary.known_tokens, { input: '100', cache_read: '50', cache_write: '0', output: '10' });
+  assert.deepEqual(cost.summary.known_tokens, { input: '100', cache_read: '50', cache_write: '0', cache_write_1h: '0', output: '10' });
   const summary = JSON.parse(f.run('--json', 'summary', id));
   const report = JSON.parse(f.run('--json', 'report', '--details'));
   assert.deepEqual(summary.usage.summary.known_tokens, cost.summary.known_tokens);

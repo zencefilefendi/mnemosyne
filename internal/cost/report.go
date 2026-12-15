@@ -28,7 +28,9 @@ type TokenSubtotal struct {
 	Input      string `json:"input"`
 	CacheRead  string `json:"cache_read"`
 	CacheWrite string `json:"cache_write"`
-	Output     string `json:"output"`
+	// CacheWrite1h counts 1-hour writes reported separately from CacheWrite.
+	CacheWrite1h string `json:"cache_write_1h"`
+	Output       string `json:"output"`
 }
 
 type IssueCount struct {
@@ -77,7 +79,7 @@ type groupKey struct{ session, agent, provider, model, tier string }
 // Construct it with NewTotals; Summary returns a deterministic value.
 type Totals struct {
 	group       Group
-	tokens      [4]big.Int
+	tokens      [5]big.Int
 	amounts     map[string]*big.Rat
 	issues      map[string]int
 	assumptions map[string]int
@@ -121,7 +123,7 @@ func (a *Totals) Add(r Record, e Estimate) {
 			c.Unpriced++
 		}
 		if r.Usage != nil && e.Status != "conflict" && r.State != "invalid" {
-			for i, n := range []*int64{r.Usage.Input, r.Usage.CacheRead, r.Usage.CacheWrite, r.Usage.Output} {
+			for i, n := range []*int64{r.Usage.Input, r.Usage.CacheRead, r.Usage.CacheWrite, r.Usage.Output, r.Usage.CacheWrite1h} {
 				if n != nil && *n >= 0 {
 					a.tokens[i].Add(&a.tokens[i], big.NewInt(*n))
 				}
@@ -165,7 +167,7 @@ func (a *Totals) Add(r Record, e Estimate) {
 
 func (a *Totals) Summary() Group {
 	g := a.group
-	g.KnownTokens = TokenSubtotal{a.tokens[0].String(), a.tokens[1].String(), a.tokens[2].String(), a.tokens[3].String()}
+	g.KnownTokens = TokenSubtotal{Input: a.tokens[0].String(), CacheRead: a.tokens[1].String(), CacheWrite: a.tokens[2].String(), CacheWrite1h: a.tokens[4].String(), Output: a.tokens[3].String()}
 	g.Calculated = make([]Amount, 0, len(a.amounts))
 	for currency, value := range a.amounts {
 		// A sum of terminating decimal estimates is also terminating. Exact

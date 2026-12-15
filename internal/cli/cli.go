@@ -181,6 +181,8 @@ func (a *App) open(ctx context.Context, write bool) (*store.Store, error) {
 	return store.Open(ctx, root, write)
 }
 
+const claudeCaptureNotice = "Claude Code records prompts, tool inputs and outputs, final assistant messages, and token usage from its transcript. These can contain secrets. Hooks load when a session starts; restart running sessions.\n"
+
 const piCaptureNotice = "Pi records user prompts, tool arguments and results, and model usage by default. These can contain secrets. Set MNEMO_PI_TOOLS=0 before starting Pi for metadata only, or MNEMO_PI_PROMPTS=0 or MNEMO_PI_USAGE=0 to omit those events.\n"
 
 func (a *App) init(ctx context.Context, args []string) error {
@@ -242,8 +244,8 @@ func (a *App) attach(ctx context.Context, args []string) error {
 		}
 		return a.print(map[string]string{"harness": "pi", "path": path, "state": "configured", "scope": "user"}, fmt.Sprintf("Configured Pi auto-capture: %s\n", terminalText(path, false))+piCaptureNotice)
 	}
-	if len(args) != 1 || (args[0] != "omp" && args[0] != "codex" && args[0] != "pi") {
-		return usage("attach requires pi, omp, or codex")
+	if len(args) != 1 || (args[0] != "omp" && args[0] != "codex" && args[0] != "pi" && args[0] != "claude") {
+		return usage("attach requires pi, omp, codex, or claude")
 	}
 	s, err := a.open(ctx, false)
 	if err != nil {
@@ -268,6 +270,9 @@ func (a *App) attach(ctx context.Context, args []string) error {
 	}
 	if args[0] == "codex" {
 		text += "In Codex, use /hooks to review and trust mnemo hooks. Configuration alone does not prove capture.\n"
+	}
+	if args[0] == "claude" {
+		text += claudeCaptureNotice
 	}
 	return a.print(map[string]string{"harness": args[0], "path": path, "state": "configured"}, text)
 }
@@ -341,19 +346,28 @@ func (a *App) payload(file string) ([]byte, error) {
 // hook intentionally emits nothing on stdout: many hook events interpret stdout
 // as instructions to the model. A receipt here would alter the captured run.
 func (a *App) hook(ctx context.Context, args []string) error {
-	if len(args) != 1 || args[0] != "codex" {
-		return usage("hook requires codex")
+	if len(args) != 1 || (args[0] != "codex" && args[0] != "claude") {
+		return usage("hook requires codex or claude")
 	}
+	harness := args[0]
 	raw, err := io.ReadAll(a.in)
 	if err != nil {
 		return err
 	}
-	input, err := adapters.Normalize("codex", "", raw)
+	input, err := adapters.Normalize(harness, "", raw)
 	if err != nil {
 		return err
 	}
 	if input.Type == "" || input.SourceSessionID == "" {
-		return usage("Codex hook requires hook_event_name and session_id")
+		return usage("%s hook requires hook_event_name and session_id", harness)
+	}
+	var fields struct {
+		Source              string `json:"source"`
+		TranscriptPath      string `json:"transcript_path"`
+		AgentTranscriptPath string `json:"agent_transcript_path"`
+	}
+	if err := json.Unmarshal(raw, &fields); err != nil {
+		return usage("invalid hook JSON")
 	}
 	s, err := a.open(ctx, true)
 	if err != nil {
@@ -361,22 +375,76 @@ func (a *App) hook(ctx context.Context, args []string) error {
 	}
 	defer s.Close()
 	capture := os.Getenv("MNEMO_SESSION_ID")
-	if capture == "" {
-		var fields struct {
-			Source string `json:"source"`
+	fresh := false
+	switch harness {
+	case "codex":
+		fresh = input.Type == "SessionStart" && (fields.Source == "startup" || fields.Source == "resume" || fields.Source == "fork")
+	case "claude":
+		// "compact" continues the same conversation; the others begin one.
+		fresh = input.Type == "SessionStart" && (fields.Source == "startup" || fields.Source == "resume" || fields.Source == "clear")
+	}
+	record := func(in model.Input, lifecycle store.SourceLifecycle) error {
+		if capture != "" {
+			in.SessionID = capture
+			_, err := s.Record(ctx, in)
+			return err
 		}
-		if err := json.Unmarshal(raw, &fields); err != nil {
-			return usage("invalid hook JSON")
-		}
-		fresh := input.Type == "SessionStart" && (fields.Source == "startup" || fields.Source == "resume" || fields.Source == "fork")
 		// Only a standalone source shutdown closes its session; a launched
 		// process has its own independent exit observation.
-		_, err = s.RecordSource(ctx, input, store.SourceLifecycle{Rotate: fresh, End: input.Type == "SessionEnd"})
+		_, err := s.RecordSource(ctx, in, lifecycle)
 		return err
 	}
-	input.SessionID = capture
-	_, err = s.Record(ctx, input)
-	return err
+	if harness == "claude" {
+		// Harvest before SessionEnd closes the execution the usage belongs to.
+		var harvestErr error
+		switch input.Type {
+		case "Stop", "SessionEnd", "PreCompact":
+			harvestErr = a.harvestClaude(ctx, s, input, fields.TranscriptPath, "", false, record)
+		case "SubagentStop":
+			harvestErr = a.harvestClaude(ctx, s, input, fields.AgentTranscriptPath, input.AgentID, true, record)
+		}
+		if harvestErr != nil {
+			// Usage is secondary evidence: never lose the hook event over it.
+			fmt.Fprintln(a.err, "mnemo: claude usage harvest:", terminalText(harvestErr.Error(), false))
+		}
+	}
+	return record(input, store.SourceLifecycle{Rotate: fresh, End: input.Type == "SessionEnd"})
+}
+
+// harvestClaude stores transcript usage under the hook's source session.
+// Replays of an already stored message are duplicates, not errors.
+func (a *App) harvestClaude(ctx context.Context, s *store.Store, hook model.Input, transcript, agent string, subagent bool,
+	record func(model.Input, store.SourceLifecycle) error) error {
+	project, err := s.Project(ctx)
+	if err != nil {
+		return err
+	}
+	inputs, commit, err := adapters.HarvestClaudeUsage(transcript, filepath.Join(project.Root, ".mnemo", "cursors"), subagent)
+	if err != nil {
+		return err
+	}
+	ids := make([]string, len(inputs))
+	for i, in := range inputs {
+		ids[i] = in.SourceEventID
+	}
+	known, err := s.KnownSourceEvents(ctx, "claude", hook.SourceSessionID, agent, adapters.ClaudeUsageType, ids)
+	if err != nil {
+		return err
+	}
+	var failures []error
+	for _, in := range inputs {
+		if known[in.SourceEventID] {
+			continue // Already stored under an earlier execution of this conversation.
+		}
+		in.SourceSessionID, in.AgentID, in.WorkingDirectory = hook.SourceSessionID, agent, hook.WorkingDirectory
+		if err := record(in, store.SourceLifecycle{}); err != nil && !errors.Is(err, model.ErrConflict) {
+			failures = append(failures, err)
+		}
+	}
+	if len(failures) > 0 {
+		return errors.Join(failures...)
+	}
+	return commit()
 }
 
 func (a *App) sessions(ctx context.Context, args []string) error {
@@ -495,7 +563,7 @@ func (a *App) doctor(ctx context.Context, args []string) error {
 		return err
 	}
 	configured := map[string]any{}
-	for _, h := range []string{"omp", "codex", "pi"} {
+	for _, h := range []string{"omp", "codex", "pi", "claude"} {
 		state, err := adapters.Inspect(p.Root, h)
 		if err != nil {
 			return err
@@ -520,7 +588,7 @@ func (a *App) doctor(ctx context.Context, args []string) error {
 	if len(issues) > 0 {
 		fmt.Fprintf(&b, "Raw-only events: unsupported JSON=%d; duplicate keys=%d (inspect with events)\n", issues["unsupported_json"], issues["duplicate_json_key"])
 	}
-	for _, h := range []string{"omp", "codex", "pi"} {
+	for _, h := range []string{"omp", "codex", "pi", "claude"} {
 		encoded, _ := json.Marshal(configured[h])
 		fmt.Fprintf(&b, "%s: %s; events in latest 10 sessions=%d\n", h, terminalText(string(encoded), false), observations[h])
 	}

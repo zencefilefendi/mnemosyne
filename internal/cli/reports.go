@@ -122,14 +122,14 @@ func (a *App) summary(ctx context.Context, args []string) error {
 	u := value.Usage
 	fmt.Fprintf(&b, "Usage: accounting=%s pricing=%s hash=%s basis=%s pricing_at=%s time_basis=%s\n", terminalText(u.AccountingVersion, false), terminalText(u.PricingVersion, false), terminalText(u.PricingHash, false), terminalText(u.PricingBasis, false), knownText(u.PricingAt), terminalText(u.TimeBasis, false))
 	for _, rate := range u.AppliedRates {
-		fmt.Fprintf(&b, "  Rate %s: %s/%s tier=%s %s per million input=%s cache_read=%s cache_write=%s output=%s\n", terminalText(rate.ID, false), terminalText(rate.Provider, false), terminalText(rate.Model, false), terminalText(rate.ServiceTier, false), terminalText(rate.Currency, false), costRate(rate.Input), costRate(rate.CacheRead), costRate(rate.CacheWrite), costRate(rate.Output))
+		fmt.Fprintf(&b, "  Rate %s: %s/%s tier=%s %s per million input=%s cache_read=%s cache_write=%s cache_write_1h=%s output=%s\n", terminalText(rate.ID, false), terminalText(rate.Provider, false), terminalText(rate.Model, false), terminalText(rate.ServiceTier, false), terminalText(rate.Currency, false), costRate(rate.Input), costRate(rate.CacheRead), costRate(rate.CacheWrite), costRate(rate.CacheWrite1h), costRate(rate.Output))
 		fmt.Fprintf(&b, "    Effective=%s until=%s source=%s retrieved=%s\n", terminalText(rate.EffectiveFrom, false), knownText(rate.EffectiveUntil), terminalText(rate.Source, false), terminalText(rate.RetrievedAt, false))
 	}
 	writeCostGroup(&b, "Session", u.Summary)
 	if len(u.Groups) > 1 {
 		b.WriteString("Usage by agent (known subtotals):\n")
 		for _, group := range u.Groups {
-			fmt.Fprintf(&b, "  %s: input=%s cache_read=%s cache_write=%s output=%s", knownText(group.AgentID), group.KnownTokens.Input, group.KnownTokens.CacheRead, group.KnownTokens.CacheWrite, group.KnownTokens.Output)
+			fmt.Fprintf(&b, "  %s: input=%s cache_read=%s cache_write=%s cache_write_1h=%s output=%s", knownText(group.AgentID), group.KnownTokens.Input, group.KnownTokens.CacheRead, group.KnownTokens.CacheWrite, group.KnownTokens.CacheWrite1h, group.KnownTokens.Output)
 			for _, amount := range group.Calculated {
 				fmt.Fprintf(&b, "  %s %s", terminalText(amount.Currency, false), terminalText(amount.Value, false))
 			}

@@ -679,12 +679,14 @@ func TestEmbeddedSolProvenanceAndNoHistoricalInvention(t *testing.T) {
 		if err != nil || source.Scheme != "https" || source.Host == "" {
 			t.Fatalf("missing usable source provenance: %+v", rate)
 		}
-		if rate.Model != "gpt-6.1-sol" {
+		if rate.Model != "gpt-6.1-sol" && rate.Provider != "anthropic" {
 			continue
 		}
-		count++
+		if rate.Model == "gpt-6.1-sol" {
+			count++
+		}
 		retrieved, err := time.Parse(time.RFC3339Nano, rate.RetrievedAt)
-		if err != nil || rate.EffectiveFrom != rate.RetrievedAt || !retrieved.Equal(asOf) {
+		if err != nil || rate.EffectiveFrom != rate.RetrievedAt || retrieved.After(asOf) {
 			t.Fatalf("Sol schedule invents history rather than known-as-of pricing: %+v", rate)
 		}
 		record := pricingTestRecord()

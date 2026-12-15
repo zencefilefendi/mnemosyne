@@ -19,7 +19,7 @@ Mnemosyne is a fork of [grahamhelton/atel](https://github.com/grahamhelton/atel)
 (MIT). The upstream README and images are kept in [`docs/upstream/`](docs/upstream/README.md).
 Development direction is in [ROADMAP.md](ROADMAP.md).
 
-Supported harnesses today: Pi, omp, Codex. Claude Code support is next.
+Supported harnesses: Claude Code, Pi, omp, Codex.
 
 ## Install
 
@@ -45,6 +45,23 @@ mnemo scope create assessment-1    # freeze a review boundary
 mnemo doctor
 mnemo skill                        # guide for agents
 ```
+
+## Claude Code
+
+`mnemo init` (or `mnemo attach claude`) merges hooks into
+`.claude/settings.local.json`, Claude Code's per-machine settings file, and adds
+that file to `.gitignore`. Existing settings and hooks are preserved. Start a new
+Claude Code session afterwards: hooks load at startup.
+
+What is recorded: session start/end, prompts, every tool call with its input
+and result (`PostToolUseFailure` is recorded as a tool error), subagents, and
+per-response token usage read from the transcript, without message content. Costs are
+priced from the embedded Anthropic catalog, including separate 5-minute and
+1-hour cache writes; fast mode, US-only inference, web searches and priority
+tier are disclosed as unpriced instead of being guessed.
+
+A recorder failure never exits with status 2, which Claude Code would treat as
+"block this tool call": capture can fail, but it cannot steer the agent.
 
 ## Warning
 

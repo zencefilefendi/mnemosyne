@@ -258,6 +258,26 @@ func reportEventKind(harness, typ, item string) (string, bool) {
 			return "", true
 		}
 	}
+	if harness == "claude" {
+		switch typ {
+		case "SessionStart":
+			return "session.started", true
+		case "SessionEnd":
+			return "session.ended", true
+		case "SubagentStart":
+			return "agent.started", true
+		case "SubagentStop":
+			return "agent.ended", true
+		case "UserPromptSubmit":
+			return "turn.started", true
+		case "Stop":
+			return "turn.ended", true
+		case "PreCompact":
+			return "compaction.before", true
+		case "PreToolUse", "PermissionRequest", "PostToolUse", "PostToolUseFailure", "Notification", "assistant_usage":
+			return "", true
+		}
+	}
 	if harness == "codex" {
 		switch typ {
 		case "SessionStart", "thread.started":

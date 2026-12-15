@@ -175,3 +175,55 @@ func (s *Store) Events(ctx context.Context, sessionID string, after, through int
 	}
 	return events, nil
 }
+
+// KnownSourceEvents reports which source event IDs of one type are already
+// stored for a source session under any execution: a source conversation can
+// span several executions (resume, rotation), and provider response IDs must
+// still be recorded once. The lookup follows the source identity index.
+func (s *Store) KnownSourceEvents(ctx context.Context, harness, sourceSession, agent, typ string, ids []string) (map[string]bool, error) {
+	known := map[string]bool{}
+	if len(ids) == 0 {
+		return known, nil
+	}
+	sessions, err := s.db.QueryContext(ctx, "SELECT id FROM sessions WHERE harness = ? AND source_session_id = ?", harness, sourceSession)
+	if err != nil {
+		return nil, fmt.Errorf("find source executions: %w", err)
+	}
+	var executions []string
+	for sessions.Next() {
+		var id string
+		if err := sessions.Scan(&id); err != nil {
+			sessions.Close()
+			return nil, fmt.Errorf("read source execution: %w", err)
+		}
+		executions = append(executions, id)
+	}
+	if err := errors.Join(sessions.Err(), sessions.Close()); err != nil {
+		return nil, fmt.Errorf("finish source executions: %w", err)
+	}
+	wanted := make(map[string]bool, len(ids))
+	for _, id := range ids {
+		wanted[id] = true
+	}
+	for _, execution := range executions {
+		rows, err := s.db.QueryContext(ctx, "SELECT source_event_id FROM events WHERE session_id = ? AND harness = ? AND source_session_id = ? AND agent_id = ? AND type = ? AND source_event_id != ''",
+			execution, harness, sourceSession, agent, typ)
+		if err != nil {
+			return nil, fmt.Errorf("find stored source events: %w", err)
+		}
+		for rows.Next() {
+			var id string
+			if err := rows.Scan(&id); err != nil {
+				rows.Close()
+				return nil, fmt.Errorf("read stored source event: %w", err)
+			}
+			if wanted[id] {
+				known[id] = true
+			}
+		}
+		if err := errors.Join(rows.Err(), rows.Close()); err != nil {
+			return nil, fmt.Errorf("finish stored source events: %w", err)
+		}
+	}
+	return known, nil
+}

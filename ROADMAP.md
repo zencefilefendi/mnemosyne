@@ -37,12 +37,14 @@
 - [x] Yerel kalite kapısı `scripts/check.sh` (CI ile aynı adımlar)
 - [x] Go toolchain 1.27.5'e sabitlendi (GO-2026-7038)
 
-### Faz 3 — Claude Code adaptörü (öncelikli)
-- `.claude/settings.json` hook'ları: SessionStart, UserPromptSubmit, PreToolUse, PostToolUse,
-  Stop, SubagentStop, PreCompact, SessionEnd, Notification
-- `transcript_path` JSONL'den model kullanımı (token, cache read/write)
-- Anthropic fiyat kataloğu
-- Genel adaptör spesifikasyonu (Gemini CLI, opencode…)
+### Faz 3 — Claude Code adaptörü ✅
+- [x] `.claude/settings.local.json` hook'ları (11 olay; gerçek Claude Code 2.1.347 verisiyle doğrulandı), `.gitignore` kaydı, `mnemo run -- claude`
+- [x] Kaydedici hatası asla çıkış kodu 2 vermiyor (Claude Code'da 2 = aracı engelle)
+- [x] Transcript'ten yanıt başına token kullanımı: imleçli artımlı okuma, içerik kopyalanmıyor, aynı oturumun tüm yürütmeleri arasında mesaj kimliğiyle tekilleştirme
+- [x] Eylemler: `claude_hook` kanalı, `PostToolUseFailure` → tool_error, `duration_ms`
+- [x] Anthropic fiyat kataloğu (resmî sayfa, 2026-12-15) + 5 dk / 1 saat önbellek yazma ayrımı; Haiku 5.5 100k kademesi
+- [x] Fast mode, ABD bölgesi, web araması, priority tier, fallback kredisi: fiyatlanmıyor ama açıkça raporlanıyor
+- [ ] Genel adaptör spesifikasyonu (Gemini CLI, opencode…)
 
 ### Faz 1 — Depolama ve ölçek
 - Sürümlü migration çerçevesi; göç öncesi otomatik `VACUUM INTO` yedeği

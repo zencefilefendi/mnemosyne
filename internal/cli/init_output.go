@@ -39,12 +39,15 @@ func renderInit(p model.Project, setup adapters.SetupResult, color bool) string 
 	row("Git ignore", ".mnemo/")
 	row("Agent skill", setup.Skill)
 	if len(setup.Agents) == 0 {
-		fmt.Fprintf(&b, "\n%s No supported agents found on PATH.\n  Install Pi, omp or Codex, then rerun %s.\n\n", style("33", "!"), command("mnemo init"))
+		fmt.Fprintf(&b, "\n%s No supported agents found on PATH.\n  Install Pi, omp, Codex or Claude Code, then rerun %s.\n\n", style("33", "!"), command("mnemo init"))
 		return b.String()
 	}
 	row("Configured", style("32", strings.Join(setup.Agents, ", ")))
 	fmt.Fprintf(&b, "\n%s Recordings are not redacted and may contain secrets.\n", style("1;33", "Warning:"))
 	fmt.Fprintf(&b, "\n%s\n  Start a new agent session in this project.\n", style("1", "Next steps"))
+	if slices.Contains(setup.Agents, "claude") {
+		fmt.Fprintf(&b, "  Claude Code loads hooks at startup: restart running sessions.\n")
+	}
 	if slices.Contains(setup.Agents, "codex") {
 		fmt.Fprintf(&b, "  In Codex, use %s to review and trust the hooks.\n", command("/hooks"))
 	}
