@@ -25,7 +25,7 @@
   (100k tool events, 25k priced responses), with buffer reuse, in-place
   parsing and pre-sized results.
 - Search picks its plan by selectivity. At 1M events a common needle took
-  595 ms; it now stops once a page is full (100k events: 45 → 12.7 ms).
+  595 ms; it now stops once a page is full: 13 ms at 1M events.
   A test keeps both plans' pages identical.
 - Scale-tested at ~1M events. Rare search takes 1.7 ms, pages 2–3 ms and
   a session summary 118 ms. The project-wide cost report grows linearly
