@@ -82,6 +82,7 @@ func (s *Server) Handler() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /{$}", s.index)
 	mux.HandleFunc("GET /api/project", s.api(s.project))
+	mux.HandleFunc("GET /api/dashboard", s.api(s.dashboard))
 	mux.HandleFunc("GET /api/sessions", s.api(s.sessions))
 	mux.HandleFunc("GET /api/sessions/{id}/summary", s.api(s.summary))
 	mux.HandleFunc("GET /api/sessions/{id}/timeline", s.api(s.timeline))

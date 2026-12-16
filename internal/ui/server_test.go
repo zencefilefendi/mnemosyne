@@ -138,3 +138,38 @@ func TestUIPageNonceAndAPI(t *testing.T) {
 		t.Fatalf("missing session: %d", res.StatusCode)
 	}
 }
+
+func TestDashboardAggregates(t *testing.T) {
+	server, ts := fixture(t)
+	res, body := get(t, ts.URL+"/api/dashboard", "", server.Token())
+	if res.StatusCode != 200 {
+		t.Fatalf("%d %s", res.StatusCode, body)
+	}
+	var d struct {
+		Actions struct {
+			Total, Failed int
+		} `json:"actions"`
+		Executions struct {
+			Total     int            `json:"total"`
+			ByHarness map[string]int `json:"by_harness"`
+		} `json:"executions"`
+		Activity  []map[string]any `json:"activity"`
+		Tools     []map[string]any `json:"tools"`
+		Errors    []map[string]any `json:"errors"`
+		Integrity struct {
+			Intact bool `json:"intact"`
+			Events int  `json:"events"`
+		} `json:"integrity"`
+		Cost map[string]any `json:"cost"`
+	}
+	if err := json.Unmarshal([]byte(body), &d); err != nil {
+		t.Fatal(err)
+	}
+	if d.Actions.Total != 1 || d.Actions.Failed != 1 || d.Executions.Total != 1 || d.Executions.ByHarness["claude"] != 1 ||
+		len(d.Activity) != 1 || len(d.Tools) != 1 || len(d.Errors) != 1 || !d.Integrity.Intact || d.Integrity.Events != 3 || d.Cost["total"] == nil {
+		t.Fatalf("dashboard: %s", body)
+	}
+	if strings.Contains(body, "<script>") || strings.Contains(body, "<img") {
+		t.Fatalf("raw markup in dashboard JSON: %s", body)
+	}
+}

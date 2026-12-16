@@ -90,7 +90,20 @@ per-run token in the printed URL, rejects non-loopback Host headers (DNS
 rebinding), and serves a nonce-based Content-Security-Policy; recorded text is
 only ever inserted as text, never as HTML.
 
-![Mnemosyne UI: the timeline of a recorded Claude Code session](docs/ui-timeline.png)
+It opens on a **project overview**:
+
+- headline figures (executions, tool actions, failure rate, API-equivalent
+  cost, and the evidence log's state with its signed and witnessed heads),
+- daily activity split into succeeded, unknown and failed actions,
+- cost by model,
+- the most used tools with their failed share,
+- root causes of failures,
+- unusual executions.
+
+Every chart has a hover read-out and a data table, and the colours are
+checked for colour-blind separation and contrast.
+
+![Mnemosyne dashboard: project overview on synthetic demo data](docs/dashboard.png)
 
 ## Compare two runs
 
