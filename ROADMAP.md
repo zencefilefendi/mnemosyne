@@ -166,4 +166,4 @@ Uygulama sırası: 0 → 3 → 1 → 2 → 4 → 5 → 6 → 7 (0, 3, 2 tamam; 1
 ### v0.4.1: kod incelemesi ✅
 - [x] v0.1.0 → v0.4.0 incelemesi: 8 bulgu (Gemini eşleştirme kayması, view uyumluluğu, MCP dosya okutma, Codex fiyatları,
   Codex alt ajanları, tap imza zorunluluğu, opencode sınırsız küme, Codex ilk satır), hepsi testle düzeltildi
-- [ ] Rekor'a canlı tanık denemesi (atılacak anahtarla; kullanıcı izni bekliyor)
+- [x] Rekor'a canlı tanık denemesi: kayıt 4431621656 kabul edildi, SET doğrulandı (atılacak anahtarla)

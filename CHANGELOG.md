@@ -1,6 +1,11 @@
 # Changelog
 
-## Unreleased
+## v0.5.3
+
+- `checkpoint --witness` verified against the public Rekor log: entry
+  4431621656 was accepted as a hashedrekord (Ed25519ph over the statement's
+  SHA-512), and `verify --rekor-key` checked the log's signed entry
+  timestamp. This used a throwaway key and project.
 
 - Fix: `mnemo init --storage-only` in a git work tree left `.mnemo/`
   (prompts, tool output) untracked, one `git add` away from a commit. It
