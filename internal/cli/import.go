@@ -65,8 +65,11 @@ type importLine struct {
 }
 
 func (a *App) importHistory(ctx context.Context, args []string) error {
+	if len(args) > 0 && args[0] == "gemini" {
+		return a.importGemini(ctx, args[1:])
+	}
 	if len(args) == 0 || args[0] != "claude" {
-		return usage("import supports: claude")
+		return usage("import supports: claude, gemini")
 	}
 	f := a.flags("import")
 	cwd := f.String("cwd", "", "import conversations whose working directory is this directory or below it (default: project root)")
@@ -186,4 +189,93 @@ func (a *App) importHistory(ctx context.Context, args []string) error {
 		b.WriteString("No transcripts matched. Use --cwd to select another original working directory.\n")
 	}
 	return a.print(map[string]any{"projects_dir": *source, "cwd": filter, "conversations": lines, "totals": totals}, b.String())
+}
+
+func geminiDir() string {
+	if dir := os.Getenv("GEMINI_CLI_HOME"); dir != "" {
+		return filepath.Join(dir, ".gemini")
+	}
+	home, _ := os.UserHomeDir()
+	return filepath.Join(home, ".gemini")
+}
+
+// importGemini backfills Gemini CLI chat recordings as the events its hooks
+// produce, through the same path as Claude imports: known events are
+// skipped, conversations captured live are left alone, redaction and the
+// Merkle log apply.
+func (a *App) importGemini(ctx context.Context, args []string) error {
+	f := a.flags("import gemini")
+	cwd := f.String("cwd", "", "import conversations of this project directory or below it (default: project root)")
+	source := f.String("gemini-dir", geminiDir(), "Gemini CLI directory (holds projects.json and tmp/)")
+	dryRun := f.Bool("dry-run", false, "report what would be imported without writing")
+	includeActive := f.Bool("include-active", false, "also import recordings modified in the last --active-window")
+	window := f.Duration("active-window", 5*time.Minute, "a recording modified this recently may still be running")
+	if err := parse(f, args); err != nil {
+		return err
+	}
+	if f.NArg() != 0 {
+		return usage("import gemini takes no positional arguments")
+	}
+	s, err := a.open(ctx, !*dryRun)
+	if err != nil {
+		return err
+	}
+	defer s.Close()
+	p, err := s.Project(ctx)
+	if err != nil {
+		return err
+	}
+	filter := p.Root
+	if *cwd != "" {
+		if filter, err = filepath.Abs(*cwd); err != nil {
+			return err
+		}
+	}
+	recordings, err := adapters.FindGeminiRecordings(*source, filter)
+	if err != nil {
+		return err
+	}
+	var lines []importLine
+	totals := map[string]int{}
+	for _, rec := range recordings {
+		t, err := adapters.ReadGeminiRecording(rec.Path)
+		if err != nil {
+			return fmt.Errorf("%s: %w", rec.Path, err)
+		}
+		line := importLine{Transcript: rec.Path, Cwd: rec.Cwd, Source: t.SourceSessionID, Events: len(t.Inputs),
+			ToolCalls: t.ToolCalls, Prompts: t.Prompts, Responses: t.Responses}
+		active := time.Since(t.Modified) < *window
+		switch {
+		case len(t.Inputs) == 0 || t.SourceSessionID == "":
+			line.Status = "empty"
+		case active && !*includeActive:
+			line.Status = "active"
+		case *dryRun:
+			line.Status = "would_import"
+		default:
+			r, err := s.ImportSession(ctx, "gemini", adapters.ImportAdapterVersion, t.SourceSessionID, rec.Cwd, t.First, t.Last, t.Inputs, !active)
+			if err != nil {
+				return fmt.Errorf("import %s: %w", t.SourceSessionID, err)
+			}
+			line.Status, line.Session, line.Recorded = r.Status, r.SessionID, r.Recorded
+		}
+		totals[line.Status]++
+		totals["events"] += line.Recorded
+		lines = append(lines, line)
+	}
+	var b strings.Builder
+	fmt.Fprintf(&b, "Gemini CLI recordings under %s for %s\n", terminalText(*source, false), terminalText(filter, false))
+	for _, l := range lines {
+		fmt.Fprintf(&b, "  %-13s %s  events=%d recorded=%d tools=%d prompts=%d responses=%d\n",
+			l.Status, terminalText(l.Source, false), l.Events, l.Recorded, l.ToolCalls, l.Prompts, l.Responses)
+	}
+	fmt.Fprintf(&b, "Conversations: %d imported, %d unchanged, %d already captured live, %d active (skipped), %d empty", totals["imported"], totals["unchanged"], totals["live_captured"], totals["active"], totals["empty"])
+	if *dryRun {
+		fmt.Fprintf(&b, ", %d would be imported (dry run)", totals["would_import"])
+	}
+	fmt.Fprintf(&b, "\nEvents recorded: %d. Model replies and thoughts are not imported; credentials are redacted as for live capture.\n", totals["events"])
+	if len(lines) == 0 {
+		b.WriteString("No recordings matched. Gemini CLI records chats under <gemini-dir>/tmp/<project>/chats; use --cwd or --gemini-dir to select others.\n")
+	}
+	return a.print(map[string]any{"gemini_dir": *source, "cwd": filter, "conversations": lines, "totals": totals}, b.String())
 }

@@ -3,6 +3,8 @@ package adapters
 import (
 	"bytes"
 	"encoding/json"
+	"os"
+	"path/filepath"
 	"testing"
 )
 
@@ -14,8 +16,10 @@ func FuzzNormalize(f *testing.F) {
 		`{"event":{"type":"message_end"},"source_session_id":"x","agent_id":"y"}`,
 		`{"type":"item.started","item":{"type":"command_execution","id":"i","command":"pwd"}}`,
 		`{"timestamp":"not-a-time","type":1}`, `[]`, `null`, `{}`,
+		`{"hook_event_name":"AfterTool","session_id":"g","tool_name":"read_file","tool_input":{},"tool_response":{"error":{"message":"x"}}}`,
+		`{"type":"tool.execute.before","sessionID":"o","callID":"c","tool":"bash","args":{"command":"ls"}}`,
 	} {
-		for _, harness := range []string{"pi", "omp", "codex", "custom"} {
+		for _, harness := range []string{"pi", "omp", "codex", "claude", "gemini", "opencode", "custom"} {
 			f.Add(harness, seed)
 		}
 	}
@@ -69,6 +73,43 @@ func FuzzCleanGroups(f *testing.F) {
 				if ownedHook(h) {
 					t.Fatalf("owned hook survived cleaning: %s", again)
 				}
+			}
+		}
+	})
+}
+
+// A recording of any shape must import without panicking, as events the
+// recorder accepts, with each call ID started and finished at most once.
+func FuzzGeminiRecording(f *testing.F) {
+	for _, seed := range []string{
+		`{"sessionId":"s"}` + "\n" + `{"id":"u","timestamp":"2026-12-10T10:00:00Z","type":"user","content":"hi"}`,
+		`{"sessionId":"s"}` + "\n" + `{"id":"m","timestamp":"2026-12-10T10:00:00Z","type":"gemini","toolCalls":[{"id":"c","name":"t","args":{},"status":"error","result":[{"functionResponse":{"response":{"error":"x"}}}]}],"tokens":{"input":1}}`,
+		`{"$set":{"a":1}}`, `not json`, "",
+		`{"sessionId":"s"}` + "\n" + `{"id":"m1","timestamp":"2026-12-10T10:00:00Z","type":"gemini","toolCalls":[{"id":"dup","name":"t","status":"success"}]}` +
+			"\n" + `{"id":"m2","timestamp":"2026-12-10T10:00:01Z","type":"gemini","toolCalls":[{"id":"dup","name":"t","status":"error"}]}`,
+	} {
+		f.Add(seed)
+	}
+	f.Fuzz(func(t *testing.T, data string) {
+		path := filepath.Join(t.TempDir(), "session-x.jsonl")
+		if err := os.WriteFile(path, []byte(data), 0600); err != nil {
+			t.Fatal(err)
+		}
+		rec, err := ReadGeminiRecording(path)
+		if err != nil {
+			return
+		}
+		seen := map[string]bool{}
+		for _, in := range rec.Inputs {
+			if _, err := Normalize("gemini", "session", in.Payload); err != nil {
+				t.Fatalf("imported event rejected: %v %s", err, in.Payload)
+			}
+			if in.ToolCallID != "" {
+				key := in.Type + "\x00" + in.ToolCallID
+				if seen[key] {
+					t.Fatalf("call %q has two %s events", in.ToolCallID, in.Type)
+				}
+				seen[key] = true
 			}
 		}
 	})
