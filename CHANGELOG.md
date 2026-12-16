@@ -1,5 +1,24 @@
 # Changelog
 
+## v0.7.1
+
+- **Hooks start 22% faster: 13.9 ms → 10.9 ms per tool call** on a
+  64,000-event project. That time is added to every tool call an agent
+  makes. Process start dominated it, not the database (an empty database
+  takes 13.6 ms, a 64k one 14.3 ms). Of the 3.8 ms of package
+  initialization, 3.5 ms went to a package inside the SQLite driver's C
+  runtime that parsed `/etc/protocols` and `/etc/services` at every start.
+  Newer releases load those lazily, so initialization is now about 1 ms.
+- **SQLite driver upgraded** from modernc.org/sqlite v1.49.1 to v1.64.0:
+  - The SQLite engine goes from 3.53.0 to 3.54.1, and libc from v1.72.0
+    to v1.80.1.
+  - Building from source now needs Go 1.26, the driver's minimum. Release
+    binaries are unaffected.
+  - Checked on a whole machine's history (64,311 events) imported with
+    both versions: identical event identities, action observations
+    (43,287) and cost observations (20,054). The only payload
+    differences are secrets redacted with each project's own key.
+
 ## v0.7.0
 
 **Recording and import are 3.6× faster on real history.** A whole
