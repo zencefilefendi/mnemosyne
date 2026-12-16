@@ -278,6 +278,14 @@ var migrations = map[int]func(context.Context, *sql.Tx) error{
 		_, err := tx.ExecContext(ctx, schemaV6)
 		return err
 	},
+	// Codex usage now comes from its rollout: usage-less hook events are no
+	// longer cost rows (a hook that does carry usage still is, and is flagged).
+	6: func(ctx context.Context, tx *sql.Tx) error {
+		_, err := tx.ExecContext(ctx, `DELETE FROM cost_observations WHERE harness = 'codex'
+ AND type NOT IN ('turn.started','turn.completed','turn.failed','turn.aborted','codex_usage')
+ AND json_extract(fields,'$.native_usage_type') IS NULL`)
+		return err
+	},
 }
 
 // migrate upgrades an older schema in place after writing a standalone backup next to

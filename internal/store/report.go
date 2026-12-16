@@ -338,7 +338,7 @@ func reportEventKind(harness, typ, item string) (string, bool) {
 			return "compaction.ended", true
 		case "item.started", "item.completed", "item.updated":
 			return "", item != "unknown"
-		case "PreToolUse", "PermissionRequest", "PostToolUse", "UserPromptSubmit", "PreModelRequest", "PostModelRequest", "error":
+		case "PreToolUse", "PermissionRequest", "PostToolUse", "UserPromptSubmit", "PreModelRequest", "PostModelRequest", "error", "codex_usage":
 			return "", true
 		}
 	}

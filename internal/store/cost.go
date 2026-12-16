@@ -62,6 +62,14 @@ func costProjection(scope string) string {
 	}
 	// opencode assistant.usage: input and output arrive as gemini_input and
 	// gemini_output (the same $.tokens paths); the rest is opencode's own.
+	// Codex codex_usage: a rollout TokenUsageRecord; input_tokens,
+	// cached_input_tokens and output_tokens share the native $.usage paths.
+	text("codex_response_id", "$.response_id")
+	text("codex_provider", "$.model_provider")
+	number("codex_reasoning", "$.usage.reasoning_output_tokens")
+	number("codex_cache_write", "$.usage.cache_write_input_tokens")
+	number("codex_total", "$.usage.total_tokens")
+	fields = append(fields, `'unknown_codex_usage',EXISTS (SELECT 1 FROM json_each(body,'$.usage') WHERE key NOT IN ('input_tokens','cached_input_tokens','cache_write_input_tokens','output_tokens','reasoning_output_tokens','total_tokens'))`)
 	number("oc_reasoning", "$.tokens.reasoning")
 	number("oc_cache_read", "$.tokens.cache.read")
 	number("oc_cache_write", "$.tokens.cache.write")
@@ -118,7 +126,7 @@ func costProjection(scope string) string {
  OR type IN ('before_provider_request','after_provider_response')
  OR (type NOT IN ('message_start','message_update','turn_end','agent_end') AND (json_type(body,'$.usage') IS NOT NULL OR json_type(body,'$.message.usage') IS NOT NULL))
  OR (type IN ('turn_end','agent_end') AND json_type(body,'$.usage') IS NOT NULL)))
- OR (harness = 'codex' AND (type IN ('turn.started','turn.completed','turn.failed','turn.aborted') OR json_type(body,'$.hook_event_name') IS NOT NULL OR json_type(body,'$.usage') IS NOT NULL))
+ OR (harness = 'codex' AND (type IN ('turn.started','turn.completed','turn.failed','turn.aborted') OR json_type(body,'$.usage') IS NOT NULL))
  OR (harness = 'pi' AND type = 'message_end' AND json_extract(body,'$.message.role') = 'assistant')
  OR (harness = 'claude' AND type = 'assistant_usage')
  OR (harness = 'gemini' AND type = 'gemini_usage')
@@ -307,6 +315,9 @@ func (o costObservation) record() cost.Record {
 		}
 		return r
 	}
+	if o.harness == "codex" && o.Type == "codex_usage" {
+		return o.codexUsageRecord(r)
+	}
 	if o.harness == "codex" && (o.Type == "turn.completed" || o.Type == "turn.failed" || o.Type == "turn.aborted") {
 		r.Scope, r.State, r.Provider = "turn", "completed", o.text("native_provider")
 		r.Model, r.ServiceTier = o.text("native_model"), o.text("native_tier")
@@ -447,6 +458,63 @@ func (o costObservation) geminiRecord(r cost.Record) cost.Record {
 		*total != *prompt+*candidates+value(thoughts)+value(tool) {
 		r.State = "invalid"
 		costIssue(&r, "inconsistent_total_tokens")
+	}
+	return r
+}
+
+// codexUsageRecord accounts one Codex response from its rollout. In Codex's
+// TokenUsage (as in the Responses API) input includes cached input and
+// output includes reasoning. The rollout does not record the service tier:
+// standard valuation prices it at the default tier and says so
+// (service_tier_revalued); observed valuation leaves it unpriced.
+func (o costObservation) codexUsageRecord(r cost.Record) cost.Record {
+	r.Scope, r.State, r.Provider = "response", "completed", o.text("codex_provider")
+	r.Model, r.ResponseID = o.text("native_model"), o.text("codex_response_id")
+	if r.ResponseID != "" {
+		r.Identity = "stable"
+	} else {
+		costIssue(&r, "uncertain_response_identity")
+	}
+	if r.Provider == "" {
+		costIssue(&r, "missing_provider")
+	}
+	if r.Model == "" {
+		costIssue(&r, "missing_model")
+	}
+	if o.text("native_usage_type") != "object" {
+		costIssue(&r, "missing_usage")
+		return r
+	}
+	if o.present("unknown_codex_usage") {
+		costIssue(&r, "unsupported_usage_fields")
+	}
+	input := o.counter(&r, "input_tokens", "input", true)
+	cached := o.counter(&r, "cached_input_tokens", "cache_read", false)
+	written := o.counter(&r, "codex_cache_write", "cache_write", false)
+	value := func(p *int64) int64 {
+		if p == nil {
+			return 0
+		}
+		return *p
+	}
+	r.Usage = &cost.Tokens{Output: o.counter(&r, "output_tokens", "output", true), Reasoning: o.counter(&r, "codex_reasoning", "reasoning", false)}
+	cacheRead, cacheWrite := value(cached), value(written)
+	r.Usage.CacheRead, r.Usage.CacheWrite = &cacheRead, &cacheWrite
+	if cacheWrite > 0 {
+		costIssue(&r, "unsupported_cache_write") // none of the catalog's Codex models charge writes
+	}
+	if input != nil {
+		if cacheRead+cacheWrite > *input {
+			r.State = "invalid"
+			costIssue(&r, "cache_read_exceeds_input")
+		} else {
+			uncached := *input - cacheRead - cacheWrite
+			r.Usage.Input = &uncached
+		}
+	}
+	if r.Usage.Reasoning != nil && r.Usage.Output != nil && *r.Usage.Reasoning > *r.Usage.Output {
+		r.State = "invalid"
+		costIssue(&r, "reasoning_exceeds_output")
 	}
 	return r
 }

@@ -487,18 +487,27 @@ func (a *App) recordHook(ctx context.Context, s *store.Store, harness string, ra
 			fmt.Fprintln(a.err, "mnemo: claude usage harvest:", terminalText(harvestErr.Error(), false))
 		}
 	}
-	if harness == "gemini" && (input.Type == "AfterAgent" || input.Type == "SessionEnd" || input.Type == "PreCompress") {
+	// Gemini and Codex hooks carry no usage: read it from the transcript the
+	// hook names, at turn and session boundaries.
+	harvest, usageType := (func(string, string) ([]model.Input, func() error, error))(nil), ""
+	switch {
+	case harness == "gemini" && (input.Type == "AfterAgent" || input.Type == "SessionEnd" || input.Type == "PreCompress"):
+		harvest, usageType = adapters.HarvestGeminiUsage, adapters.GeminiUsageType
+	case harness == "codex" && (input.Type == "Stop" || input.Type == "SessionEnd" || input.Type == "PreCompact" || input.Type == "Interrupt"):
+		harvest, usageType = adapters.HarvestCodexUsage, adapters.CodexUsageType
+	}
+	if harvest != nil {
 		project, err := s.Project(ctx)
 		harvestErr := err
 		if err == nil {
-			inputs, commit, err := adapters.HarvestGeminiUsage(fields.TranscriptPath, filepath.Join(project.Root, ".mnemo", "cursors"))
+			inputs, commit, err := harvest(fields.TranscriptPath, filepath.Join(project.Root, ".mnemo", "cursors"))
 			harvestErr = err
 			if err == nil {
-				harvestErr = storeHarvest(ctx, s, input, "gemini", adapters.GeminiUsageType, "", inputs, commit, record)
+				harvestErr = storeHarvest(ctx, s, input, harness, usageType, "", inputs, commit, record)
 			}
 		}
 		if harvestErr != nil {
-			fmt.Fprintln(a.err, "mnemo: gemini usage harvest:", terminalText(harvestErr.Error(), false))
+			fmt.Fprintln(a.err, "mnemo:", harness, "usage harvest:", terminalText(harvestErr.Error(), false))
 		}
 	}
 	// Only the hook's own event carries the spool receipt: harvested usage is
