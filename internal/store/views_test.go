@@ -160,3 +160,23 @@ func TestViewsUseOnlyPortableSyntax(t *testing.T) {
 		}
 	}
 }
+
+// A fresh project answers SQL before anything is recorded or written.
+func TestViewsExistRightAfterInit(t *testing.T) {
+	ctx := context.Background()
+	root := t.TempDir()
+	if _, err := Init(ctx, root); err != nil {
+		t.Fatal(err)
+	}
+	s, err := Open(ctx, root, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	for _, v := range views {
+		var n int
+		if err := s.db.QueryRowContext(ctx, "SELECT count(*) FROM "+v.name).Scan(&n); err != nil {
+			t.Fatalf("%s after init: %v", v.name, err)
+		}
+	}
+}

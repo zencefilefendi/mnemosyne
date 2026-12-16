@@ -256,6 +256,10 @@ func Init(ctx context.Context, root string) (model.Project, error) {
 	if err := s.migrate(ctx); err != nil {
 		return model.Project{}, err
 	}
+	// The SQL interface exists from the start, not only after a first write.
+	if err := s.ensureViews(ctx); err != nil {
+		return model.Project{}, err
+	}
 	// Create the redaction key with the project, before any capture.
 	if _, err := loadRedactor(root, true); err != nil {
 		return model.Project{}, err

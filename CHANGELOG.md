@@ -1,5 +1,14 @@
 # Changelog
 
+## v0.4.2
+
+- Fix: the SQL views were created only when a writer opened the database,
+  so a freshly initialized project had none until its first recorded
+  event. `sqlite3 … "SELECT … FROM v_actions"` failed right after
+  `mnemo init`. Views are now created with the project. Found by checking
+  the v0.4.1 release binary with the system sqlite3; a test reads every
+  view read-only right after init.
+
 ## v0.4.1: review fixes
 
 Fixes from a review of everything added since v0.1.0, each with a test.
