@@ -1,5 +1,28 @@
 # Changelog
 
+## v0.4.0
+
+- Codex usage from hooks. At Stop, SessionEnd, PreCompact and Interrupt
+  the recorder reads the rollout the hook names. `token_usage_record`
+  lines give one record per response, deduplicated by response ID; the
+  provider comes from `session_meta`. The token semantics are Codex's own:
+  input includes cached tokens, output includes reasoning. The rollout
+  does not record the service tier, so standard valuation prices the
+  default tier and states it (`service_tier_revalued`). Usage-less Codex
+  hook events are no longer cost rows (schema 7 removes old ones; a hook
+  that does carry usage is still flagged).
+- Public witness: `mnemo checkpoint --witness` publishes a signed tree
+  head to a Rekor transparency log as a hashedrekord. Ed25519ph over the
+  statement's SHA-512 digest is the form Rekor accepts for Ed25519. Only
+  the digest, the key and the signature are sent. Receipts are checked
+  by `mnemo verify`, which with `--rekor-key` also verifies the log's
+  signed entry timestamp. Tested against a stand-in that validates entries
+  as Rekor does.
+- Release signatures verified: the cosign keyless signatures of v0.1.0
+  through v0.3.0 verify against the release workflow's identity, and
+  `scripts/update-tap.sh` checks every new release before publishing the
+  formula.
+
 ## v0.3.0
 
 - `mnemo import gemini` backfills Gemini CLI chat recordings

@@ -278,6 +278,18 @@ mnemo prove --consistency old-head.json > c.json   # the log only grew since tha
 mnemo verify-proof proof.json --payload payload.json
 ```
 
+**Public witness (opt-in).** `mnemo checkpoint --witness` publishes a
+signed tree head to Sigstore's public Rekor transparency log. After that,
+rewriting history would also mean rewriting a log you do not control.
+
+- Only the SHA-512 digest of the signed statement, your public key and an
+  Ed25519ph signature are sent. The project, tree size and root stay local.
+- The publication is permanent, and the key links your entries to each
+  other.
+- `mnemo verify` checks every receipt against its checkpoint.
+- `mnemo verify --rekor-key rekor.pub` also verifies the log's own signed
+  timestamp.
+
 **Retention.** `mnemo prune --older-than 90d` (or `--session ID`) erases
 payloads, along with their search text and full-text index rows. SQLite's
 secure delete is used and the WAL is truncated. Digests and leaves are kept,

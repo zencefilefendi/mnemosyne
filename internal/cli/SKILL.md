@@ -319,6 +319,7 @@ Writes require user authorization to capture, configure, or export evidence:
 - session end ID [EXIT_CODE]: record an observed end; never infer success.
 - backup NEW_FILE: creates a consistent private snapshot; never overwrites.
 - checkpoint: signs the current tree head with the user's key (outside the project).
+- checkpoint --witness: also publishes the head's digest to a public Rekor log (permanent; only on the user's explicit request).
 - prune --older-than AGE | --session ID [--dry-run]: erases payloads
   irreversibly; only on an explicit retention decision. Run --dry-run first.
 - export [--format jsonl|otlp] [--output NEW_FILE]: writes captured payloads

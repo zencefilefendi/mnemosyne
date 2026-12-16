@@ -9,9 +9,11 @@
 package checkpoint
 
 import (
+	"crypto"
 	"crypto/ed25519"
 	"crypto/rand"
 	"crypto/sha256"
+	"crypto/sha512"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -127,6 +129,17 @@ func (c Checkpoint) Check(trusted ed25519.PublicKey) error {
 		return fmt.Errorf("unsupported checkpoint version %d", c.Version)
 	}
 	return nil
+}
+
+// Digest is the SHA-512 of the signed statement: what a transparency log
+// witnesses, without learning the project, size or root.
+func (c Checkpoint) Digest() [64]byte { return sha512.Sum512(c.Statement.message()) }
+
+// WitnessSignature signs Digest with Ed25519ph, the form Rekor's
+// hashedrekord accepts for Ed25519 keys (it verifies a prehashed digest).
+func WitnessSignature(key ed25519.PrivateKey, c Checkpoint) ([]byte, error) {
+	digest := c.Digest()
+	return key.Sign(nil, digest[:], &ed25519.Options{Hash: crypto.SHA512})
 }
 
 // Dir holds a project's checkpoints.

@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/http"
 	"os"
 	"strings"
 	"time"
@@ -16,6 +17,7 @@ import (
 	"github.com/zencefilefendi/mnemosyne/internal/merkle"
 	"github.com/zencefilefendi/mnemosyne/internal/model"
 	"github.com/zencefilefendi/mnemosyne/internal/store"
+	"github.com/zencefilefendi/mnemosyne/internal/witness"
 )
 
 func hexHash(s string) (merkle.Hash, error) {
@@ -95,8 +97,14 @@ func signHead(projectID string, leaves []merkle.Hash) (checkpoint.Checkpoint, er
 }
 
 func (a *App) checkpoint(ctx context.Context, args []string) error {
-	if len(args) != 0 {
-		return usage("checkpoint takes no arguments")
+	f := a.flags("checkpoint")
+	witnessed := f.Bool("witness", false, "also publish the signed tree head's digest to a Rekor transparency log")
+	logURL := f.String("log", witness.DefaultLog, "Rekor log for --witness")
+	if err := parse(f, args); err != nil {
+		return err
+	}
+	if f.NArg() != 0 {
+		return usage("checkpoint takes no positional arguments")
 	}
 	s, p, leaves, err := a.verifiedLog(ctx)
 	if err != nil {
@@ -115,15 +123,42 @@ func (a *App) checkpoint(ctx context.Context, args []string) error {
 		return err
 	}
 	public, _ := hexPublic(c.PublicKey)
-	return a.print(c, fmt.Sprintf("Signed tree head: size %d\nRoot: %s\nSigner: %s\nFile: %s\nKeep a copy where this project's owner cannot rewrite it; later logs can be proven to extend it.\n",
-		c.TreeSize, c.Root, checkpoint.Fingerprint(public), terminalText(path, false)))
+	text := fmt.Sprintf("Signed tree head: size %d\nRoot: %s\nSigner: %s\nFile: %s\n", c.TreeSize, c.Root, checkpoint.Fingerprint(public), terminalText(path, false))
+	if !*witnessed {
+		return a.print(c, text+"Keep a copy where this project's owner cannot rewrite it, or publish it with --witness; later logs can be proven to extend it.\n")
+	}
+	key, err := checkpoint.LoadKey(false)
+	if err != nil {
+		return err
+	}
+	client := &http.Client{Timeout: 30 * time.Second}
+	receipt, err := witness.Submit(ctx, client, *logURL, key, c)
+	if err != nil {
+		return fmt.Errorf("checkpoint saved at %s, but witnessing failed: %w", path, err)
+	}
+	receiptPath, err := witness.Save(path, receipt)
+	if err != nil {
+		return err
+	}
+	text += fmt.Sprintf("Witnessed: %s entry %d (uuid %s) at %s\nReceipt: %s\nOnly a SHA-512 digest, the public key and a signature were published.\n",
+		terminalText(receipt.Log, false), receipt.LogIndex, terminalText(receipt.UUID, false), receipt.Time().Format(time.RFC3339), terminalText(receiptPath, false))
+	return a.print(map[string]any{"checkpoint": c, "path": path, "witness": receipt, "receipt_path": receiptPath}, text)
 }
 
 type checkpointResult struct {
-	Path     string `json:"path"`
-	TreeSize uint64 `json:"tree_size"`
-	Signer   string `json:"signer"`
-	Problem  string `json:"problem,omitempty"`
+	Path     string         `json:"path"`
+	TreeSize uint64         `json:"tree_size"`
+	Signer   string         `json:"signer"`
+	Problem  string         `json:"problem,omitempty"`
+	Witness  *witnessResult `json:"witness,omitempty"`
+}
+
+type witnessResult struct {
+	Log               string `json:"log"`
+	LogIndex          int64  `json:"log_index"`
+	IntegratedTime    string `json:"integrated_time"`
+	TimestampVerified bool   `json:"timestamp_verified"`
+	Problem           string `json:"problem,omitempty"`
 }
 
 type verifyResult struct {
@@ -152,8 +187,20 @@ func checkHead(c checkpoint.Checkpoint, projectID string, leaves []merkle.Hash, 
 }
 
 func (a *App) verify(ctx context.Context, args []string) (int, error) {
-	if len(args) != 0 {
-		return 0, usage("verify takes no arguments")
+	f := a.flags("verify")
+	logKeyPath := f.String("rekor-key", "", "PEM public key of the Rekor log: also verify witness receipts' signed entry timestamps")
+	if err := parse(f, args); err != nil {
+		return 0, err
+	}
+	if f.NArg() != 0 {
+		return 0, usage("verify takes no positional arguments")
+	}
+	var logKey []byte
+	if *logKeyPath != "" {
+		var err error
+		if logKey, err = os.ReadFile(*logKeyPath); err != nil {
+			return 0, err
+		}
 	}
 	s, err := a.open(ctx, false)
 	if err != nil {
@@ -187,7 +234,23 @@ func (a *App) verify(ctx context.Context, args []string) (int, error) {
 		} else {
 			r.Problem = "not checked: the log itself does not verify"
 		}
-		broken = broken || r.Problem != ""
+		receipt, witnessed, err := witness.Load(paths[i])
+		if err != nil {
+			r.Witness = &witnessResult{Problem: err.Error()}
+		} else if witnessed {
+			w := &witnessResult{Log: receipt.Log, LogIndex: receipt.LogIndex, IntegratedTime: receipt.Time().Format(time.RFC3339)}
+			if err := receipt.Check(c); err != nil {
+				w.Problem = err.Error()
+			} else if logKey != nil {
+				if err := receipt.CheckTimestamp(logKey); err != nil {
+					w.Problem = err.Error()
+				} else {
+					w.TimestampVerified = true
+				}
+			}
+			r.Witness = w
+		}
+		broken = broken || r.Problem != "" || (r.Witness != nil && r.Witness.Problem != "")
 		out.Checkpoints = append(out.Checkpoints, r)
 	}
 	var b strings.Builder
@@ -202,6 +265,16 @@ func (a *App) verify(ctx context.Context, args []string) (int, error) {
 			status = "TAMPERED: " + r.Problem
 		}
 		fmt.Fprintf(&b, "Signed tree head size %d by %s: %s\n", r.TreeSize, r.Signer, status)
+		if w := r.Witness; w != nil {
+			switch {
+			case w.Problem != "":
+				fmt.Fprintf(&b, "  witness receipt INVALID: %s\n", w.Problem)
+			case w.TimestampVerified:
+				fmt.Fprintf(&b, "  witnessed by %s, entry %d, %s (log signature verified)\n", terminalText(w.Log, false), w.LogIndex, w.IntegratedTime)
+			default:
+				fmt.Fprintf(&b, "  witnessed by %s, entry %d, %s (pass --rekor-key to verify the log's signature)\n", terminalText(w.Log, false), w.LogIndex, w.IntegratedTime)
+			}
+		}
 	}
 	if len(superseded) > 0 {
 		fmt.Fprintf(&b, "%d checkpoints from the pre-release linear chain are superseded; run mnemo checkpoint.\n", len(superseded))
