@@ -57,10 +57,19 @@ func (sc dashboardScope) inRange(at string) bool {
 
 func (s *Server) dashboard(ctx context.Context, st *store.Store, r *http.Request) (any, error) {
 	window, err := intParam(r, "days", 0)
-	if err != nil || window < 0 || window > 3650 {
+	if err != nil {
 		return nil, fmt.Errorf("%w: days must be 0..3650", model.ErrInvalid)
 	}
-	scope := dashboardScope{days: int(window), harness: r.URL.Query().Get("harness")}
+	return dashboardData(ctx, st, s.root, int(window), r.URL.Query().Get("harness"))
+}
+
+// dashboardData computes the dashboard for a scope; the live page and the
+// static export share it, so a snapshot always says what the page said.
+func dashboardData(ctx context.Context, st *store.Store, root string, window int, harnessFilter string) (map[string]any, error) {
+	if window < 0 || window > 3650 {
+		return nil, fmt.Errorf("%w: days must be 0..3650", model.ErrInvalid)
+	}
+	scope := dashboardScope{days: window, harness: harnessFilter}
 	if scope.days > 0 {
 		scope.cutoff = time.Now().UTC().AddDate(0, 0, -scope.days)
 	}
@@ -232,7 +241,7 @@ func (s *Server) dashboard(ctx context.Context, st *store.Store, r *http.Request
 	if err != nil {
 		return nil, err
 	}
-	heads, paths, err := checkpoint.Load(s.root)
+	heads, paths, err := checkpoint.Load(root)
 	if err != nil {
 		return nil, err
 	}

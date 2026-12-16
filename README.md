@@ -105,6 +105,16 @@ checked for colour-blind separation and contrast.
 
 ![Mnemosyne dashboard: project overview on synthetic demo data](docs/dashboard.png)
 
+To share or archive it, `mnemo dashboard --output report.html --days 30`
+writes the same overview as one HTML file:
+
+- It opens from disk and may not make any network request.
+- The data is embedded as JSON, never as markup.
+- The file is created readable only by you.
+
+It contains recorded project data (error texts, hosts, costs), so share it
+as you would the database.
+
 ## Compare two runs
 
 ```sh

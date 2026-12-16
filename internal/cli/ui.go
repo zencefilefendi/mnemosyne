@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net"
 	"net/http"
+	"os"
 	"os/signal"
 	"syscall"
 	"time"
@@ -61,4 +62,39 @@ func (a *App) ui(ctx context.Context, args []string) error {
 		return err
 	}
 	return nil
+}
+
+// dashboard writes a self-contained HTML snapshot of the project dashboard.
+func (a *App) dashboard(ctx context.Context, args []string) error {
+	f := a.flags("dashboard")
+	output := f.String("output", "", "new HTML file to write (created 0600, never overwritten)")
+	days := f.Int("days", 0, "trailing window in days (0: all time)")
+	harness := f.String("harness", "", "only this harness")
+	if err := parse(f, args); err != nil {
+		return err
+	}
+	if f.NArg() != 0 || *output == "" || *days < 0 || *days > 3650 {
+		return usage("dashboard --output FILE [--days N] [--harness NAME]")
+	}
+	root, err := a.root(true)
+	if err != nil {
+		return err
+	}
+	page, err := ui.StaticDashboard(ctx, root, *days, *harness, a.version)
+	if err != nil {
+		return err
+	}
+	file, err := os.OpenFile(*output, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
+	if err != nil {
+		return err
+	}
+	if _, err := file.Write(page); err != nil {
+		file.Close()
+		os.Remove(*output)
+		return err
+	}
+	if err := file.Close(); err != nil {
+		return err
+	}
+	return a.print(map[string]any{"output": *output, "bytes": len(page)}, fmt.Sprintf("Wrote %s (%d bytes). It contains recorded project data (error texts, hosts, costs); share it as you would the database. It makes no network requests.\n", terminalText(*output, false), len(page)))
 }

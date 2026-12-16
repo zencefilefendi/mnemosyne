@@ -1,5 +1,18 @@
 # Changelog
 
+## v0.6.2
+
+- `mnemo dashboard --output FILE [--days N] [--harness NAME]`: the
+  dashboard as one self-contained HTML file, to share or archive.
+  - Computed by the same code as the live page.
+  - The data is embedded as a JSON block (`<` and `>` escaped), never as
+    markup.
+  - Its Content-Security-Policy forbids every network request
+    (`connect-src 'none'`), and its script runs only under a fresh nonce.
+  - The file is created 0600 and never overwritten.
+  - It opens from disk with no server: the sidebar is hidden, and a strip
+    says what range and harness it covers and when it was made.
+
 ## v0.6.1
 
 - Dashboard filters, in one row above everything they scope:

@@ -192,3 +192,42 @@ func TestStorageOnlyInitKeepsRecordingsOutOfGit(t *testing.T) {
 		t.Fatalf("not idempotent: %q", again)
 	}
 }
+
+// The snapshot embeds recorded text as JSON, never as markup, and may not
+// reach the network.
+func TestDashboardSnapshot(t *testing.T) {
+	t.Setenv("MNEMO_SESSION_ID", "")
+	root := t.TempDir()
+	mustInvoke(t, root, "", "init", "--storage-only")
+	for _, raw := range []string{
+		`{"hook_event_name":"UserPromptSubmit","session_id":"s","prompt":"<script>alert(1)</script>"}`,
+		`{"hook_event_name":"PreToolUse","session_id":"s","tool_use_id":"t","tool_name":"Bash","tool_input":{"command":"curl https://x.example/"}}`,
+		`{"hook_event_name":"PostToolUseFailure","session_id":"s","tool_use_id":"t","tool_name":"Bash","tool_input":{"command":"curl https://x.example/"},"error":"</script><img src=x onerror=alert(1)>"}`,
+	} {
+		mustInvoke(t, root, raw, "hook", "claude")
+	}
+	out := filepath.Join(t.TempDir(), "report.html")
+	if msg := mustInvoke(t, root, "", "dashboard", "--output", out, "--days", "30"); !strings.Contains(msg, "makes no network requests") {
+		t.Fatal(msg)
+	}
+	info, _ := os.Stat(out)
+	if info.Mode().Perm() != 0600 {
+		t.Fatalf("mode %v", info.Mode())
+	}
+	page, _ := os.ReadFile(out)
+	html := string(page)
+	for _, want := range []string{`connect-src 'none'`, `id="mnemo-static" type="application/json"`, `"days":30`, "\\u003cimg src=x"} {
+		if !strings.Contains(html, want) {
+			t.Fatalf("snapshot lacks %q", want)
+		}
+	}
+	if strings.Contains(html, "<img src=x") || strings.Count(html, "</script>") != 2 {
+		t.Fatal("recorded markup reached the page as markup")
+	}
+	if code, _, _ := invoke(t, root, "", "dashboard", "--output", out); code == 0 {
+		t.Fatal("snapshot overwrote a file")
+	}
+	if code, _, _ := invoke(t, root, "", "dashboard"); code != 2 {
+		t.Fatal("missing --output must be a usage error")
+	}
+}
