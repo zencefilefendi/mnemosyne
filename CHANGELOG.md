@@ -1,5 +1,22 @@
 # Changelog
 
+## v0.6.0
+
+- **Project dashboard.** `mnemo ui` opens on a project overview:
+  - Headline figures: executions by harness, tool actions, failure rate,
+    API-equivalent cost with its priced share, and the evidence log with
+    signed and witnessed heads.
+  - Daily activity (succeeded / unknown / failed), cost by model, most used
+    tools with their failed share, root causes of failures, and unusual
+    executions.
+  - Served by one `/api/dashboard` aggregate, computed by the CLI's own
+    analyses and cost accounting.
+  - Charts are SVG built through the DOM (no markup strings; textContent
+    only), with hover read-outs, keyboard focus and a data table each.
+- **Pastel latte and light khaki-green theme** for the whole UI. Series
+  colours are validated for colour-blind separation, normal-vision
+  separation and 3:1 contrast on the cream surface.
+
 ## v0.5.3
 
 - `checkpoint --witness` verified against the public Rekor log: entry
