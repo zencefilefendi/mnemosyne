@@ -286,6 +286,20 @@ var migrations = map[int]func(context.Context, *sql.Tx) error{
  AND json_extract(fields,'$.native_usage_type') IS NULL`)
 		return err
 	},
+	// Partial indexes whose predicate column the write path binds as a
+	// parameter ("harness = ?", "type = ?") make SQLite re-prepare those
+	// statements on every execution: whether the index applies depends on
+	// the bound value. Full indexes serve the same lookups without that
+	// dependence. They lead with a selective column: an index led by
+	// harness or type is chosen for "harness = ?" alone and scans every
+	// event of that harness.
+	7: func(ctx context.Context, tx *sql.Tx) error {
+		_, err := tx.ExecContext(ctx, `DROP INDEX IF EXISTS events_turn_starts;
+DROP INDEX IF EXISTS events_gemini_calls;
+CREATE INDEX events_turn_starts ON events(session_id, harness, source_session_id, agent_id, type, sequence);
+CREATE INDEX events_gemini_calls ON events(source_session_id, type, tool_call_id);`)
+		return err
+	},
 }
 
 // migrate upgrades an older schema in place after writing a standalone backup next to

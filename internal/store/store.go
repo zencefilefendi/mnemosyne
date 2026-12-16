@@ -19,7 +19,7 @@ import (
 	sqlite3 "modernc.org/sqlite/lib"
 )
 
-const schemaVersion = 7
+const schemaVersion = 8
 
 // SchemaVersion is the database schema this build reads and writes.
 const SchemaVersion = schemaVersion

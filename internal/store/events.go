@@ -116,7 +116,7 @@ func (s *Store) recordEvent(ctx context.Context, tx *sql.Tx, in model.Input, fin
 		}
 	}
 	if in.SourceEventID != "" {
-		existing, err := scanEvent(tx.QueryRowContext(ctx, "SELECT "+eventColumns+" FROM events WHERE session_id = ? AND harness = ? AND source_session_id = ? AND agent_id = ? AND type = ? AND source_event_id = ?", in.SessionID, in.Harness, in.SourceSessionID, in.AgentID, in.Type, in.SourceEventID))
+		existing, err := scanEvent(tx.QueryRowContext(ctx, sourceIdentitySQL, in.SessionID, in.Harness, in.SourceSessionID, in.AgentID, in.Type, in.SourceEventID))
 		if err == nil {
 			// Compare committed digests: a pruned payload is gone, but a
 			// redelivered identical event must still be a duplicate.
@@ -425,3 +425,9 @@ func (s *Store) ImportSession(ctx context.Context, harness, adapterVersion, sour
 	}
 	return result, tx.Commit()
 }
+
+// sourceIdentitySQL finds an event by its source identity. The trailing
+// "source_event_id != ”" repeats the unique index's predicate: SQLite cannot
+// infer it from "= ?", and without it the lookup scanned the whole execution,
+// making every insert O(execution size).
+var sourceIdentitySQL = "SELECT " + eventColumns + " FROM events WHERE session_id = ? AND harness = ? AND source_session_id = ? AND agent_id = ? AND type = ? AND source_event_id = ? AND source_event_id != ''"

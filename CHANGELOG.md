@@ -1,5 +1,44 @@
 # Changelog
 
+## v0.7.0
+
+**Recording and import are 3.6× faster on real history.** A whole
+machine's Claude Code, Codex and Gemini CLI history (64,311 events) now
+imports in 46 s instead of 167 s; a synthetic 9,000-event conversation
+takes 2.5 s instead of 18.8 s. Profiling found two independent problems on
+the path every recorded event takes:
+
+- **The duplicate check scanned the whole execution.** It looked events up
+  by source identity, but the unique index on that identity is partial
+  (`WHERE source_event_id != ''`). SQLite cannot infer that predicate from
+  `source_event_id = ?`, so it fell back to the execution index and read
+  every event already recorded. Each insert got slower as the execution
+  grew: quadratic import. The query now repeats the predicate.
+- **Most write-path statements were re-prepared on every execution.**
+  Two partial indexes (`WHERE harness = 'gemini'`, `WHERE type =
+  'turn.started'`) sit on columns the write path compares to parameters.
+  Whether such an index applies depends on the bound value, so SQLite
+  recompiled each of those statements whenever it ran: two thirds of
+  import time, and why the statement cache did not help.
+  - **Schema 8** replaces them with full indexes led by selective columns.
+  - A first attempt that led them with `harness` and `type` made the
+    planner OR whole-harness ranges together. It was slower, so it was
+    measured and dropped.
+  - The migration takes the usual backup and rebuilds the two indexes.
+
+Verified on that history:
+
+- An old-version import and a new one, compared event by event, have the
+  same identity for all 64,311 events.
+- The only payload differences are the 405 events whose secrets are
+  redacted with each project's own key.
+- The dashboard analyses are identical apart from random execution IDs.
+- A schema 7 database migrated in place reports the same.
+
+New tests pin the write-path query plans and forbid parameter-sensitive
+partial indexes on `events`. Each was checked to fail when its fix is
+reverted.
+
 ## v0.6.3
 
 Found by importing a whole machine's history (64,311 events from Claude
