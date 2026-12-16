@@ -132,3 +132,19 @@ func TestImportCodexSkipsLiveThreads(t *testing.T) {
 		t.Fatal(out)
 	}
 }
+
+func TestDoctorCountsImportableHistory(t *testing.T) {
+	root := t.TempDir()
+	mustInvoke(t, root, "", "init", "--storage-only")
+	t.Setenv("CODEX_HOME", codexFixture(t, root))
+	t.Setenv("GEMINI_CLI_HOME", t.TempDir())
+	t.Setenv("CLAUDE_CONFIG_DIR", t.TempDir())
+	out := mustInvoke(t, root, "", "doctor")
+	if !strings.Contains(out, "claude=0 gemini=0 codex=1 conversations") {
+		t.Fatal(out)
+	}
+	t.Setenv("CODEX_HOME", t.TempDir())
+	if out := mustInvoke(t, root, "", "doctor"); strings.Contains(out, "History on this machine") {
+		t.Fatalf("nothing importable, but: %s", out)
+	}
+}

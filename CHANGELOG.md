@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+- `mnemo doctor` counts the conversations each importer would find for
+  the project (Claude transcripts, Gemini recordings, Codex rollouts) and
+  points at `mnemo import <harness>`. It reads only directories and first
+  lines; missing or unreadable history counts zero.
+
 ## v0.5.0
 
 - `mnemo import codex` backfills Codex threads from `~/.codex/sessions`

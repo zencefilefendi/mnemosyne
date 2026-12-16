@@ -725,7 +725,34 @@ func (a *App) doctor(ctx context.Context, args []string) error {
 	}
 	b.WriteString("\n")
 	b.WriteString("Codex trust: not verified; review /hooks. Configured is not proof of capture.\nCoverage: native harness events only; nested operations and truncated output may be missing.\n")
+	importable := importableHistory(p.Root)
+	value["importable_history"] = importable
+	if total := importable["claude"] + importable["gemini"] + importable["codex"]; total > 0 {
+		fmt.Fprintf(&b, "History on this machine for this project: claude=%d gemini=%d codex=%d conversations (mnemo import <harness> backfills them; already recorded ones are skipped)\n",
+			importable["claude"], importable["gemini"], importable["codex"])
+	}
 	return a.print(value, b.String())
+}
+
+// importableHistory counts the conversations each importer would find for
+// the project. It reads only directories and first lines; a harness whose
+// history is missing or unreadable counts zero rather than failing doctor.
+func importableHistory(root string) map[string]int {
+	out := map[string]int{"claude": 0, "gemini": 0, "codex": 0}
+	if transcripts, err := adapters.FindTranscripts(claudeProjectsDir()); err == nil {
+		for main := range transcripts {
+			if dir := transcriptCwd(main); dir != "" && within(dir, root) {
+				out["claude"]++
+			}
+		}
+	}
+	if found, err := adapters.FindGeminiRecordings(geminiDir(), root); err == nil {
+		out["gemini"] = len(found)
+	}
+	if found, err := adapters.FindCodexRollouts(codexHome(), root); err == nil {
+		out["codex"] = len(found)
+	}
+	return out
 }
 
 func (a *App) backup(ctx context.Context, args []string) error {
