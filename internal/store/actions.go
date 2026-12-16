@@ -131,11 +131,20 @@ const actionKeyedColumns = `sequence, id, received_at, session_id, harness, sour
 // must only remove whole identities or bound sequence, as live scopes did.
 // Event metadata is read from events, the single source of truth; the
 // observation row supplies only what was derived from the payload.
-func actionProjection(filter string) string {
+func actionProjection(filter string) string { return actionProjectionWith(filter, true) }
+
+// actionProjectionWith(filter, false) is for stored views: an older SQLite
+// parses every view when it opens a database, and MATERIALIZED (3.35+) would
+// make the whole database unreadable to it. Views trade speed for that.
+func actionProjectionWith(filter string, materialized bool) string {
 	// MATERIALIZED: the live projection's window functions forced this; without
 	// it SQLite inlines keyed into each of the seven stage joins (measured 15x
 	// slower at 1k events, quadratic beyond).
-	return `WITH keyed AS MATERIALIZED (
+	hint := "MATERIALIZED "
+	if !materialized {
+		hint = ""
+	}
+	return `WITH keyed AS ` + hint + `(
  SELECT o.sequence, o.id, e.received_at, o.session_id, o.harness, o.source_session_id, e.source_timestamp,
  o.agent_id, o.parent_agent_id, o.channel, o.type, o.call_id, o.tool, o.stage, o.input_json, o.input_priority,
  o.tool_error, o.exit_code, o.duration_ms, o.approved, o.identity

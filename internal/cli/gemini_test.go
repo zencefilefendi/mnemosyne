@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"sort"
 	"strings"
 	"testing"
 	"time"
@@ -89,7 +90,10 @@ func TestGeminiHooksPairCallsAndHarvestUsage(t *testing.T) {
 		json.Unmarshal([]byte(mustInvoke(t, root, "", "--json", "action", "--output", a.ID)), &d)
 		outputs = append(outputs, fmt.Sprintf("%s:%v:%s", a.Tool, *a.ToolError, d.Output.Text))
 	}
-	want := "run_shell_command:false:first run_shell_command:false:second read_file:true:File not found: /nope.txt"
+	// Two open starts with identical inputs are indistinguishable: either
+	// may take either result. Compare the outcomes, not their order.
+	sort.Strings(outputs)
+	want := "read_file:true:File not found: /nope.txt run_shell_command:false:first run_shell_command:false:second"
 	if strings.Join(outputs, " ") != want {
 		t.Fatalf("pairing/outcome:\n got %v\nwant %v", outputs, want)
 	}
@@ -217,5 +221,56 @@ func TestOpencodeSpoolDrainsIntoActions(t *testing.T) {
 	}
 	if out := mustInvoke(t, root, "", "--json", "doctor"); !strings.Contains(out, `"opencode"`) {
 		t.Fatal("doctor does not report opencode")
+	}
+}
+
+// A call that never reports a result (cancelled, crashed) must not shift
+// every later identical call onto the wrong result.
+func TestGeminiPairingSurvivesAMissingResult(t *testing.T) {
+	t.Setenv("MNEMO_SESSION_ID", "")
+	root := t.TempDir()
+	mustInvoke(t, root, "", "init", "--storage-only")
+	hook := func(event string, fields map[string]any) {
+		t.Helper()
+		payload := map[string]any{"session_id": "conv", "cwd": root, "hook_event_name": event, "tool_name": "run_shell_command",
+			"tool_input": map[string]any{"command": "make test"}}
+		for k, v := range fields {
+			payload[k] = v
+		}
+		raw, _ := json.Marshal(payload)
+		mustInvoke(t, root, string(raw), "hook", "gemini")
+	}
+	result := func(text string) map[string]any {
+		return map[string]any{"tool_response": map[string]any{"llmContent": text}}
+	}
+	hook("BeforeTool", nil) // cancelled: no AfterTool
+	hook("BeforeTool", nil)
+	hook("AfterTool", result("second"))
+	hook("BeforeTool", nil)
+	hook("AfterTool", result("third"))
+	// A result with no open start of its own is its own action.
+	hook("AfterTool", map[string]any{"tool_input": map[string]any{"command": "make lint"}, "tool_response": map[string]any{"llmContent": "orphan"}})
+	var actions []struct {
+		ID    string `json:"id"`
+		State string `json:"state"`
+	}
+	json.Unmarshal([]byte(mustInvoke(t, root, "", "--json", "actions")), &actions)
+	got := []string{}
+	for _, a := range actions {
+		var d struct {
+			Output *struct {
+				Text string `json:"text"`
+			} `json:"output"`
+		}
+		json.Unmarshal([]byte(mustInvoke(t, root, "", "--json", "action", "--output", a.ID)), &d)
+		text := "-"
+		if d.Output != nil {
+			text = d.Output.Text
+		}
+		got = append(got, a.State+":"+text)
+	}
+	want := "started:- result_observed:second result_observed:third result_observed:orphan"
+	if strings.Join(got, " ") != want {
+		t.Fatalf("pairing:\n got %v\nwant %v", got, want)
 	}
 }

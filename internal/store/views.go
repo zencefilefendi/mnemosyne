@@ -18,7 +18,7 @@ import (
 // and terminal metadata from the ending observation, else the result.
 // TestActionViewMatchesActions holds the two equal.
 func actionViewSQL() string {
-	return actionProjection("") + `, base(id, sequence, session_id, harness, channel, source_session_id, agent_id, parent_agent_id,
+	return actionProjectionWith("", false) + `, base(id, sequence, session_id, harness, channel, source_session_id, agent_id, parent_agent_id,
  tool_call_id, tool_name, first, proposal, start, result, ending, approval, updating, input_json, input_event_id) AS (` + actionSelect(true) + `)
  SELECT id, sequence, session_id, harness, channel, source_session_id, agent_id, parent_agent_id, tool_call_id, tool_name,
  CASE WHEN result IS NOT NULL THEN 'result_observed'

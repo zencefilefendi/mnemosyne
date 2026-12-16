@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
+	"strings"
 	"testing"
 
 	"github.com/zencefilefendi/mnemosyne/internal/adapters"
@@ -144,5 +145,18 @@ func TestActionViewMatchesActions(t *testing.T) {
 	var n int
 	if err := s2.db.QueryRowContext(ctx, "SELECT count(*) FROM v_actions").Scan(&n); err != nil || n != len(want) {
 		t.Fatalf("stale view not replaced: %d %v", n, err)
+	}
+}
+
+// Views are parsed by every SQLite that opens the database, so they may use
+// no syntax newer than what an analyst's sqlite3 is likely to have.
+func TestViewsUseOnlyPortableSyntax(t *testing.T) {
+	for _, v := range views {
+		upper := strings.ToUpper(v.sql)
+		for _, newer := range []string{"MATERIALIZED", " -> ", "->>", "RETURNING", "UNIXEPOCH(", "STRICT"} {
+			if strings.Contains(upper, newer) {
+				t.Errorf("%s uses %q", v.name, newer)
+			}
+		}
 	}
 }
