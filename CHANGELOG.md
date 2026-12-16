@@ -1,5 +1,32 @@
 # Changelog
 
+## v0.4.1: review fixes
+
+Fixes from a review of everything added since v0.1.0, each with a test.
+
+- **Gemini call pairing (correctness).** A call that never reported a
+  result (cancelled, crashed) shifted every later identical call onto its
+  predecessor's result. A result now finishes the latest open start of
+  its (tool, input); a result with no open start is its own action.
+- **SQL views (compatibility).** SQLite parses every view when it opens a
+  database, so the MATERIALIZED hint (3.35+) in `v_actions` made the whole
+  database unreadable to older `sqlite3` or DB browsers. Views now use
+  portable SQL, and a test keeps newer syntax out (no measured slowdown).
+- **MCP (security).** The `targets` tool no longer accepts a file path
+  from the model, which could make the recorder read any JSON file and
+  echo parts of it in errors. The project's `.mnemo/scope.json` applies.
+- **Codex pricing.** Codex's default model, gpt-5.5, and the rest of the
+  GPT-5 family had no rates, so Codex usage stayed unpriced. Added the
+  OpenAI standard rates, with their 272K short/long tiers, from the
+  official pricing page.
+- **Codex subagents.** Their own rollouts (`SubagentStop`
+  `agent_transcript_path`) are harvested under the subagent's id.
+- **Supply chain.** `scripts/update-tap.sh` refuses to publish unless the
+  release signature verifies (`ALLOW_UNVERIFIED=1` to override, loudly).
+- **Smaller fixes.** The opencode plugin's dedup set is bounded for
+  long-lived servers. Codex harvests read a rollout's large first line
+  once, not at every hook.
+
 ## v0.4.0
 
 - Codex usage from hooks. At Stop, SessionEnd, PreCompact and Interrupt

@@ -356,3 +356,20 @@ test('opencode capture failures never fail the hook', async () => {
   await hooks['tool.execute.before']({ tool: 'bash', sessionID: 's', callID: 'c' }, { args: { command: 'pwd' } });
   assert.equal(readdirSync(pending).length, 1, 'the failed receipt stays pending for mnemo run');
 });
+
+test('opencode stays bounded: evicted repeats are still recorded once', async () => {
+  const f = fixture('opencode-bounded');
+  f.run('attach', 'opencode');
+  process.env.MNEMO_OPENCODE_SEEN_LIMIT = '2';
+  let hooks;
+  try {
+    const { MnemoPlugin } = await import(pathToFileURL(join(f.cwd, '.opencode/plugins/mnemo.ts')).href + '?bounded');
+    hooks = await MnemoPlugin({ directory: f.cwd });
+  } finally { delete process.env.MNEMO_OPENCODE_SEEN_LIMIT; }
+  const usage = (id) => hooks.event({ event: { type: 'message.updated', properties: { info: {
+    id, sessionID: 'b', role: 'assistant', providerID: 'openai', modelID: 'gpt-5.5', cost: 0,
+    tokens: { input: 1, output: 1, reasoning: 0, cache: { read: 0, write: 0 } }, time: { created: 1, completed: 2 } } } } });
+  for (const id of ['m1', 'm2', 'm3', 'm1', 'm2', 'm3']) await usage(id); // m1, m2 evicted, then repeated
+  const recorded = f.events().filter(e => e.type === 'assistant.usage');
+  assert.equal(recorded.length, 3, 'the recorder deduplicates what the bounded set forgot');
+});

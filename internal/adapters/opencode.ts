@@ -11,6 +11,7 @@ import { isAbsolute, join } from "node:path";
 
 const attachedProject = ""; // mnemo-project
 const attachedExecutable = "mnemo"; // mnemo-executable
+const seenLimit = Number(process.env.MNEMO_OPENCODE_SEEN_LIMIT) || 10000;
 
 // Durable hand-off in the format mnemo-hook writes (spool envelope v2): the
 // file is fsynced and atomically renamed before the event returns, so the
@@ -104,7 +105,14 @@ export const MnemoPlugin = async (ctx: Ctx) => {
     if (!id) executions.set(sessionID, id = randomUUID());
     return id;
   };
-  const seen = new Set<string>(); // results and usage already recorded
+  // Results and usage already recorded, bounded for long-lived servers: the
+  // oldest keys go first. The recorder's source event IDs remain the
+  // authority on duplicates; this only spares it the obvious repeats.
+  const seen = new Set<string>();
+  const remember = (key: string) => {
+    seen.add(key);
+    if (seen.size > seenLimit) seen.delete(seen.values().next().value as string);
+  };
   const record = (sessionID: string, event: Record<string, unknown>) => {
     if (!sessionID) return;
     // opencode awaits plugin hooks, and a hook that throws can fail the
@@ -149,7 +157,7 @@ export const MnemoPlugin = async (ctx: Ctx) => {
           // The task tool announces part.id as its call ID.
           const callID = part.tool === "task" ? part.id : part.callID;
           if (seen.has("error:" + callID)) return;
-          seen.add("error:" + callID);
+          remember("error:" + callID);
           record(part.sessionID, { type: "tool.error", tool: part.tool, callID, input: part.state.input,
             error: part.state.error, time: part.state.time });
           return;
@@ -158,7 +166,7 @@ export const MnemoPlugin = async (ctx: Ctx) => {
           // Allowlist usage metadata: never message content.
           const m = p.info || {};
           if (m.role !== "assistant" || !m.time?.completed || seen.has("usage:" + m.id)) return;
-          seen.add("usage:" + m.id);
+          remember("usage:" + m.id);
           record(m.sessionID, { type: "assistant.usage", eventId: "usage:" + m.id, messageID: m.id,
             providerID: m.providerID, modelID: m.modelID, tokens: m.tokens, cost: m.cost, finish: m.finish,
             error: m.error?.name });

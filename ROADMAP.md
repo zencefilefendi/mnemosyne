@@ -162,3 +162,8 @@ Uygulama sırası: 0 → 3 → 1 → 2 → 4 → 5 → 6 → 7 (0, 3, 2 tamam; 1
   (katalog, --pricing dosyası, değerleme zamanı, bağlam kademeleri) yapılıyor; doğru artımlı toplamlar her seçim için ayrı
   önhesap gerektirir ve okuyucular veritabanını değiştirmez. Maliyet yanıt sayısıyla doğrusal (~4 µs/yanıt, 1M olayda ~0,8 s);
   yürütme kapsamlı raporlar zaten hızlı.
+
+### v0.4.1: kod incelemesi ✅
+- [x] v0.1.0 → v0.4.0 incelemesi: 8 bulgu (Gemini eşleştirme kayması, view uyumluluğu, MCP dosya okutma, Codex fiyatları,
+  Codex alt ajanları, tap imza zorunluluğu, opencode sınırsız küme, Codex ilk satır), hepsi testle düzeltildi
+- [ ] Rekor'a canlı tanık denemesi (atılacak anahtarla; kullanıcı izni bekliyor)

@@ -5,9 +5,10 @@
 #   DRY_RUN=1 scripts/update-tap.sh 0.1.0  # print the formula only
 #
 # The formula is generated from the release's checksums.txt, so it can only
-# point at archives the release workflow built and signed. When cosign is
-# installed the checksum file's keyless signature is verified first; no CI
-# secret is involved: the tap is pushed with your own gh credentials.
+# point at archives the release workflow built and signed. The checksum
+# file's keyless signature is verified with cosign first, and nothing is
+# published if it does not verify (ALLOW_UNVERIFIED=1 overrides, loudly).
+# No CI secret is involved: the tap is pushed with your own gh credentials.
 set -euo pipefail
 
 version=${1:?usage: scripts/update-tap.sh VERSION (without the v)}
@@ -22,8 +23,12 @@ if command -v cosign >/dev/null; then
 	cosign verify-blob --certificate "$work/checksums.txt.pem" --signature "$work/checksums.txt.sig" \
 		--certificate-identity-regexp "^https://github.com/$repo/" \
 		--certificate-oidc-issuer https://token.actions.githubusercontent.com "$work/checksums.txt"
+elif [[ ${ALLOW_UNVERIFIED:-} == 1 ]]; then
+	echo "update-tap: WARNING: cosign not installed; publishing from an UNVERIFIED checksums.txt (ALLOW_UNVERIFIED=1)" >&2
 else
-	echo "update-tap: cosign not installed; checksums.txt signature NOT verified" >&2
+	echo "update-tap: cosign is required to verify the release signature (brew install cosign)," >&2
+	echo "update-tap: or set ALLOW_UNVERIFIED=1 to publish from an unverified checksums.txt" >&2
+	exit 1
 fi
 
 sum() {
