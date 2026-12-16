@@ -74,3 +74,29 @@ func TestClaudeUsageRecordsDiscloseUnpricedSurfaces(t *testing.T) {
 		}
 	}
 }
+
+// Claude Code writes model "<synthetic>" with zero usage for messages it
+// makes itself; they are not API responses. Any token keeps the record.
+func TestClaudeSyntheticMessagesAreNotResponses(t *testing.T) {
+	ctx, _, s := project(t)
+	zero := `{"input_tokens":0,"output_tokens":0,"cache_read_input_tokens":0,"cache_creation_input_tokens":0,"service_tier":"standard"}`
+	for id, c := range map[string][2]string{
+		"local":       {"<synthetic>", zero},
+		"synth_usage": {"<synthetic>", `{"input_tokens":7,"output_tokens":0,"cache_read_input_tokens":0,"cache_creation_input_tokens":0,"service_tier":"standard"}`},
+		"real_zero":   {"claude-opus-5-5", zero},
+	} {
+		in := model.Input{SessionID: "exec", Harness: "claude", AdapterVersion: "1", Type: "assistant_usage", SourceSessionID: "conv", SourceEventID: id,
+			Payload: []byte(`{"type":"assistant_usage","message_id":"` + id + `","model":"` + c[0] + `","usage":` + c[1] + `}`)}
+		if _, err := s.Record(ctx, in); err != nil {
+			t.Fatal(err)
+		}
+	}
+	records, _ := costRecords(t, ctx, s, cost.Selection{SessionIDs: []string{"exec"}})
+	got := map[string]bool{}
+	for _, r := range records {
+		got[r.ResponseID] = true
+	}
+	if len(records) != 2 || got["local"] || !got["synth_usage"] || !got["real_zero"] {
+		t.Fatalf("records: %+v", records)
+	}
+}

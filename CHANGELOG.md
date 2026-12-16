@@ -1,5 +1,23 @@
 # Changelog
 
+## v0.6.3
+
+Found by importing a whole machine's history (64,311 events from Claude
+Code, Codex and Gemini CLI) into a scratch project and running the
+multi-harness dashboard on it.
+
+- **Dashboard 2.5× faster** (9.0 s → 3.6 s for 64k events; a harness
+  filter 6.6 s → 1.7 s), with byte-identical results. Profiling showed two
+  thirds of the time went to *parsing* SQL, not running it: the analysis
+  pass re-prepared the action projection for every execution and the
+  error-text query for every failure. Each is now prepared once per pass.
+- **Claude Code's `<synthetic>` messages are no longer counted as
+  responses.** Claude Code writes them itself, with zero usage, for
+  interruptions and local errors. They showed up as an unpriced "model"
+  and lowered the priced share (20,006 of 20,054 → 20,006 of 20,006 on the
+  history above; the total is unchanged). One that carries any token is
+  still a record, so real usage is never dropped.
+
 ## v0.6.2
 
 - `mnemo dashboard --output FILE [--days N] [--harness NAME]`: the

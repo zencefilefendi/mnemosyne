@@ -51,13 +51,26 @@ func (s *Store) AnalysisActions(ctx context.Context, sessionIDs []string, throug
 	filter := " AND o.session_id = ? AND o.sequence <= ?"
 	query := actionProjection(filter) + actionSelectSQL + " ORDER BY a.sequence"
 	var out []analysis.Action
+	// One prepared statement per query for the whole pass: parsing the
+	// projection costs more than running it for a typical session.
+	actionsStmt, err := tx.PrepareContext(ctx, query)
+	if err != nil {
+		return nil, 0, fmt.Errorf("prepare analysis actions: %w", err)
+	}
+	defer actionsStmt.Close()
+	var outputStmt *sql.Stmt
+	defer func() {
+		if outputStmt != nil {
+			outputStmt.Close()
+		}
+	}()
 	for _, session := range sessionIDs {
 		type failure struct {
 			index  int
 			events []*actionObservation
 		}
 		var failures []failure
-		rows, err := tx.QueryContext(ctx, query, session, through)
+		rows, err := actionsStmt.QueryContext(ctx, session, through)
 		if err != nil {
 			return nil, 0, fmt.Errorf("project analysis actions: %w", err)
 		}
@@ -78,13 +91,19 @@ func (s *Store) AnalysisActions(ctx context.Context, sessionIDs []string, throug
 		if err := errors.Join(rows.Err(), rows.Close()); err != nil {
 			return nil, 0, err
 		}
-		// Error text for failures only, bounded, read after the cursor closes.
+		// Error text for failures only, bounded, read after the cursor closes,
+		// through one prepared statement.
+		if len(failures) > 0 && outputStmt == nil {
+			if outputStmt, err = tx.PrepareContext(ctx, actionOutputSQL); err != nil {
+				return nil, 0, fmt.Errorf("prepare action output: %w", err)
+			}
+		}
 		for _, f := range failures {
 			for _, ev := range f.events {
 				if ev == nil {
 					continue
 				}
-				output, err := actionOutput(ctx, tx, ev.ID, 2048, false)
+				output, err := scanActionOutput(outputStmt.QueryRowContext(ctx, ev.ID, 2048), ev.ID, 2048, false)
 				if err != nil {
 					return nil, 0, err
 				}

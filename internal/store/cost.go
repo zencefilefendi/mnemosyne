@@ -877,6 +877,9 @@ func costSnapshotTx(ctx context.Context, tx *sql.Tx, q cost.Selection) (cost.Sna
 			continue
 		}
 		r := o.record()
+		if localClaudeMessage(r) {
+			continue
+		}
 		key := costKey(o.session, o.harness, o.source, o.agent, r.Provider, r.ResponseID)
 		if r.Scope == "turn" && o.harness == "codex" {
 			// A turn.started generation is authoritative even when completions omit
@@ -928,4 +931,22 @@ func costSnapshotTx(ctx context.Context, tx *sql.Tx, q cost.Selection) (cost.Sna
 	}
 	sort.SliceStable(records, func(i, j int) bool { return records[i].Evidence[0].Sequence < records[j].Evidence[0].Sequence })
 	return cost.Snapshot{Records: records, ThroughSequence: through, SessionIDs: sessionIDs}, nil
+}
+
+// localClaudeMessage reports a Claude Code transcript entry that no API call
+// produced: Claude Code writes model "<synthetic>" with all-zero usage for
+// messages it makes itself (interruptions, local errors). Counting them as
+// responses would show an unpriced model that does not exist. One that
+// carries any token stays a record, so real usage is never dropped.
+func localClaudeMessage(r cost.Record) bool {
+	if r.Provider != "anthropic" || r.Model != "<synthetic>" || r.Usage == nil {
+		return false
+	}
+	u := r.Usage
+	for _, v := range []*int64{u.Input, u.CacheRead, u.CacheWrite, u.CacheWrite1h, u.Output, u.Reasoning} {
+		if v != nil && *v != 0 {
+			return false
+		}
+	}
+	return u.Input != nil && u.Output != nil
 }

@@ -676,10 +676,17 @@ const actionOutputSQL = `WITH source AS (
 ) SELECT substr(CAST(text AS BLOB),1,?),length(CAST(text AS BLOB)),format FROM rendered`
 
 func actionOutput(ctx context.Context, tx *sql.Tx, id string, limit int, partial bool) (*model.ActionOutput, error) {
+	return scanActionOutput(tx.QueryRowContext(ctx, actionOutputSQL, id, limit), id, limit, partial)
+}
+
+// scanActionOutput reads one actionOutputSQL row. Callers that read many
+// outputs prepare the statement once: parsing it costs milliseconds, more
+// than running it.
+func scanActionOutput(row *sql.Row, id string, limit int, partial bool) (*model.ActionOutput, error) {
 	var prefix []byte
 	var size int
 	var format string
-	err := tx.QueryRowContext(ctx, actionOutputSQL, id, limit).Scan(&prefix, &size, &format)
+	err := row.Scan(&prefix, &size, &format)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, nil
 	}
