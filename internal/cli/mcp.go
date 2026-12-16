@@ -8,6 +8,8 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 )
@@ -71,8 +73,11 @@ var (
 			[]mcpParam{sessions, through, limitP}},
 		{"anomalies", "Find unusual executions", "Executions far from the norm by robust z-score, and hosts never contacted in any earlier execution.", []string{"anomalies"},
 			[]mcpParam{through, p("threshold", "number", "Robust z-score that flags a feature (default 3.5)")}},
-		{"targets", "List network targets", "Hosts, IPs and URLs agents addressed; with a scope file, checked against rules of engagement.", []string{"targets"},
-			[]mcpParam{sessions, through, p("scope", "string", "Scope (rules of engagement) JSON file")}},
+		// No file path argument: a model must not make the recorder read
+		// arbitrary files (a strict parser's errors would echo their keys).
+		// The project's own .mnemo/scope.json applies when present.
+		{"targets", "List network targets", "Hosts, IPs and URLs agents addressed; checked against the project's rules of engagement (.mnemo/scope.json) when it has them.", []string{"targets"},
+			[]mcpParam{sessions, through}},
 		{"diff", "Compare two executions", "Step-by-step alignment of two executions: added, removed, fixed and broke.", []string{"diff"},
 			[]mcpParam{p("by", "string", "family or signature"), through, pos("session_a", "First execution ID"), pos("session_b", "Second execution ID")}},
 		{"cost", "Estimate model cost", "Model cost with evidence coverage and pricing provenance.", []string{"cost"},
@@ -350,6 +355,12 @@ func (a *App) handleMCP(ctx context.Context, req rpcRequest) (any, *rpcError) {
 		args, err := tool.args(params.Arguments)
 		if err != nil {
 			return nil, &rpcError{-32602, err.Error()}
+		}
+		if tool.name == "targets" {
+			scope := filepath.Join(a.project, ".mnemo", "scope.json")
+			if info, err := os.Lstat(scope); err == nil && info.Mode().IsRegular() {
+				args = append(args, "--scope="+scope)
+			}
 		}
 		return a.callTool(ctx, args), nil
 	default:

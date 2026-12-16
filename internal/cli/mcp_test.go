@@ -4,6 +4,8 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -120,5 +122,24 @@ func TestMCPRejectsOversizedMessages(t *testing.T) {
 	replies := mcpSession(t, root, huge, `{"jsonrpc":"2.0","id":2,"method":"ping"}`)
 	if len(replies) != 2 || replies[0].Error == nil || replies[0].Error.Code != -32600 || replies[1].Error != nil {
 		t.Fatalf("%+v", replies)
+	}
+}
+
+// targets reads only the project's own scope file; a model cannot name one.
+func TestMCPTargetsUsesOnlyTheProjectScope(t *testing.T) {
+	root := analysisProject(t)
+	secret := filepath.Join(t.TempDir(), "creds.json")
+	os.WriteFile(secret, []byte(`{"aws_secret_access_key":"x"}`), 0600)
+	call := `{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"targets","arguments":{"scope":"` + secret + `"}}}`
+	if r := mcpSession(t, root, call); r[0].Error == nil || r[0].Error.Code != -32602 || strings.Contains(r[0].Error.Message, "aws") {
+		t.Fatalf("scope path accepted: %+v", r[0])
+	}
+	plain := `{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"targets","arguments":{}}}`
+	if r := mcpSession(t, root, plain); r[0].Result.IsError || strings.Contains(r[0].Result.Content[0].Text, "out_of_scope") {
+		t.Fatalf("without a project scope: %+v", r[0].Result)
+	}
+	os.WriteFile(filepath.Join(root, ".mnemo", "scope.json"), []byte(`{"allow":["api.target.com"]}`), 0600)
+	if r := mcpSession(t, root, plain); r[0].Result.IsError || !strings.Contains(r[0].Result.Content[0].Text, "out_of_scope") {
+		t.Fatalf("project scope not applied: %+v", r[0].Result.Content)
 	}
 }
