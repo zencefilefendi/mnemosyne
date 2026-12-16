@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+- Fix: `mnemo init --storage-only` in a git work tree left `.mnemo/`
+  (prompts, tool output) untracked, one `git add` away from a commit. It
+  now adds `.mnemo/` to `.gitignore` there; outside git it still creates
+  nothing but `.mnemo/`. Found while setting up a real project.
+
 ## v0.5.2
 
 - Ingest is faster: an event that cannot yield a cost row no longer

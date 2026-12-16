@@ -174,3 +174,21 @@ func TestMCPCommandOverStdinAndStdoutExports(t *testing.T) {
 		t.Fatal("otlp session filter")
 	}
 }
+
+func TestStorageOnlyInitKeepsRecordingsOutOfGit(t *testing.T) {
+	repo := t.TempDir()
+	os.Mkdir(filepath.Join(repo, ".git"), 0700)
+	root := filepath.Join(repo, "service") // a subdirectory of the work tree
+	os.Mkdir(root, 0700)
+	os.WriteFile(filepath.Join(root, ".gitignore"), []byte("node_modules/\n"), 0600)
+	mustInvoke(t, root, "", "init", "--storage-only")
+	data, _ := os.ReadFile(filepath.Join(root, ".gitignore"))
+	if !strings.Contains(string(data), ".mnemo/") || !strings.Contains(string(data), "node_modules/") {
+		t.Fatalf(".gitignore: %q", data)
+	}
+	mustInvoke(t, root, "", "init", "--storage-only")
+	again, _ := os.ReadFile(filepath.Join(root, ".gitignore"))
+	if strings.Count(string(again), ".mnemo/") != 1 {
+		t.Fatalf("not idempotent: %q", again)
+	}
+}

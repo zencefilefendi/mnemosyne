@@ -250,7 +250,10 @@ func (a *App) init(ctx context.Context, args []string) error {
 	if err != nil {
 		return err
 	}
-	if !*storageOnly {
+	// Recordings hold prompts and tool output: keep them out of git. A
+	// storage-only setup in a git work tree left .mnemo/ untracked, one
+	// git add away from a commit; outside git it writes nothing else.
+	if !*storageOnly || insideGitWorkTree(root) {
 		if err := adapters.PrepareProject(root); err != nil {
 			return err
 		}
@@ -795,4 +798,22 @@ func (a *App) sessionEnd(ctx context.Context, args []string) error {
 		return err
 	}
 	return a.print(map[string]string{"id": args[1], "state": "ended"}, terminalText(args[1], false)+"  end recorded\n")
+}
+
+// insideGitWorkTree reports whether dir or an ancestor holds .git.
+func insideGitWorkTree(dir string) bool {
+	dir, err := filepath.Abs(dir)
+	if err != nil {
+		return false
+	}
+	for {
+		if _, err := os.Lstat(filepath.Join(dir, ".git")); err == nil {
+			return true
+		}
+		parent := filepath.Dir(dir)
+		if parent == dir {
+			return false
+		}
+		dir = parent
+	}
 }
