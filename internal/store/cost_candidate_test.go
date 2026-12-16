@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"fmt"
 	"reflect"
+	"strings"
 	"testing"
 
 	"github.com/zencefilefendi/mnemosyne/internal/model"
@@ -44,6 +45,8 @@ func TestCostPrefilterMatchesTheProjection(t *testing.T) {
 		{"opencode", "assistant.usage", `{"type":"assistant.usage","messageID":"a","tokens":{"input":1,"output":1}}`},
 		{"custom", "anything", `{"type":"anything","usage":{"input_tokens":1}}`},
 		{"custom", "plain", `{"type":"plain"}`},
+		// Valid for Go, too deep for SQLite's JSON parser: a raw-only row.
+		{"omp", "tool_execution_start", `{"args":` + strings.Repeat("[", 1050) + `0` + strings.Repeat("]", 1050) + `}`},
 	}
 	for i, e := range events {
 		if _, err := s.Record(ctx, model.Input{SessionID: fmt.Sprint(e.harness, "-", i%3), Harness: e.harness, AdapterVersion: "1",

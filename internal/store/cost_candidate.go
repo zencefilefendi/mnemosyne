@@ -18,6 +18,9 @@ import (
 // payloads become raw-only cost rows whatever their type, so anything not
 // plainly valid JSON with unique keys always goes to SQL, as do unknown
 // harnesses and payloads whose usage keys might be spelled with escapes.
+// maxPlainDepth is well inside SQLite's 1000-level JSON nesting limit.
+const maxPlainDepth = 500
+
 func costCandidate(in model.Input) bool {
 	p := in.Payload
 	if !utf8.Valid(p) || !json.Valid(p) || duplicateKeys(p) {
@@ -46,7 +49,10 @@ func costCandidate(in model.Input) bool {
 }
 
 // duplicateKeys reports a member name repeated within one object, the
-// condition SQLite's projection treats as unprojectable.
+// condition SQLite's projection treats as unprojectable. It also reports
+// nesting deeper than maxPlainDepth: SQLite's JSON parser rejects documents
+// nested beyond 1000 levels (json_valid is false) where Go accepts 10000,
+// so a deep document must be judged by SQLite, not skipped.
 func duplicateKeys(p []byte) bool {
 	d := json.NewDecoder(bytes.NewReader(p))
 	type frame struct {
@@ -72,11 +78,17 @@ func duplicateKeys(p []byte) bool {
 					stack[top].key = true
 				}
 				stack = append(stack, frame{object: true, keys: map[string]bool{}, key: true})
+				if len(stack) > maxPlainDepth {
+					return true
+				}
 			case '[':
 				if top >= 0 && stack[top].object {
 					stack[top].key = true
 				}
 				stack = append(stack, frame{})
+				if len(stack) > maxPlainDepth {
+					return true
+				}
 			default:
 				stack = stack[:top]
 			}
