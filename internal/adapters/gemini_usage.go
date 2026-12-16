@@ -48,6 +48,8 @@ type geminiCursor struct {
 	Dev    uint64 `json:"dev"`
 	Ino    uint64 `json:"ino"`
 	Offset int64  `json:"offset"`
+	// Provider caches what Codex names once, on a rollout's first line.
+	Provider string `json:"provider,omitempty"`
 }
 
 // HarvestGeminiUsage returns one usage observation per Gemini response with

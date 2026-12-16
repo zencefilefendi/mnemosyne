@@ -85,13 +85,52 @@ func TestCodexHooksHarvestRolloutUsage(t *testing.T) {
 	if !revalued {
 		t.Fatalf("the unknown tier must be a stated assumption: %+v", c.Summary.Assumptions)
 	}
+	// A subagent's own rollout is harvested at SubagentStop, under its id.
+	sub := filepath.Join(t.TempDir(), "rollout-sub.jsonl")
+	os.WriteFile(sub, []byte(strings.Join([]string{
+		`{"timestamp":"2026-12-16T10:01:00.000Z","type":"session_meta","payload":{"id":"thread-2","model_provider":"openai"}}`,
+		`{"timestamp":"2026-12-16T10:01:05.000Z","type":"token_usage_record","payload":{"thread_id":"thread-2","turn_id":"s1","response_id":"resp_sub","model":"gpt-5.5","usage":{"input_tokens":1000,"cached_input_tokens":400,"output_tokens":300,"reasoning_output_tokens":50,"total_tokens":1300}}}`,
+	}, "\n")+"\n"), 0600)
+	subagent, _ := json.Marshal(map[string]any{"hook_event_name": "SubagentStop", "session_id": "thread-1", "turn_id": "t1",
+		"transcript_path": rollout, "agent_transcript_path": sub, "agent_id": "sub-1", "agent_type": "worker", "cwd": root, "model": "gpt-5.5"})
+	mustInvoke(t, root, string(subagent), "hook", "codex")
+	var withSub struct {
+		Records []struct {
+			Model   string `json:"model"`
+			AgentID string `json:"agent_id"`
+		} `json:"records"`
+		Summary struct {
+			Calculated []struct {
+				Value string `json:"value"`
+			} `json:"calculated_api_equivalent"`
+		} `json:"summary"`
+	}
+	json.Unmarshal([]byte(mustInvoke(t, root, "", "--json", "cost", "--session", sessions[0].ID, "--details")), &withSub)
+	subFound := false
+	for _, r := range withSub.Records {
+		subFound = subFound || (r.Model == "gpt-5.5" && r.AgentID == "sub-1")
+	}
+	// 0.00076 + gpt-5.5 short: 600 x 5 + 400 x 0.50 + 300 x 30 per million.
+	if !subFound || len(withSub.Summary.Calculated) != 1 || withSub.Summary.Calculated[0].Value != "0.01296" {
+		t.Fatalf("subagent usage: %+v", withSub)
+	}
+	// The provider is cached with the cursor: the first line is read once.
+	cursors, _ := filepath.Glob(filepath.Join(root, ".mnemo", "cursors", "codex-*.json"))
+	if len(cursors) != 2 {
+		t.Fatalf("cursors: %v", cursors)
+	}
+	for _, c := range cursors {
+		if data, _ := os.ReadFile(c); !strings.Contains(string(data), `"provider":"openai"`) {
+			t.Fatalf("provider not cached in %s: %s", c, data)
+		}
+	}
 	// A replaced rollout (new inode) is re-read; the response ID deduplicates.
 	data, _ := os.ReadFile(rollout)
 	os.Remove(rollout)
 	os.WriteFile(rollout, data, 0600)
 	hook("SessionEnd")
 	json.Unmarshal([]byte(mustInvoke(t, root, "", "--json", "cost", "--session", sessions[0].ID, "--details")), &c)
-	if len(c.Summary.Calculated) != 1 || c.Summary.Calculated[0].Value != "0.00076" {
+	if len(c.Summary.Calculated) != 1 || c.Summary.Calculated[0].Value != "0.01296" {
 		t.Fatalf("rewrite changed the total: %+v", c.Summary)
 	}
 }

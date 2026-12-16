@@ -90,12 +90,15 @@ func HarvestCodexUsage(transcript, cursorDir string) ([]model.Input, func() erro
 		return nil, noop, err
 	}
 	defer f.Close()
-	// The provider is named once, in session_meta on the first line.
-	provider := ""
-	if first, err := bufio.NewReaderSize(io.LimitReader(f, 4<<20), 1<<16).ReadBytes('\n'); len(first) > 0 && (err == nil || err == io.EOF) {
-		var meta codexLine
-		if json.Unmarshal(first, &meta) == nil && meta.Type == "session_meta" {
-			provider = meta.Payload.ModelProvider
+	// The provider is named once, in session_meta on the first line, which
+	// also holds the session's instructions: read it once per file.
+	provider := cursor.Provider
+	if provider == "" {
+		if first, err := bufio.NewReaderSize(io.LimitReader(f, 4<<20), 1<<16).ReadBytes('\n'); len(first) > 0 && (err == nil || err == io.EOF) {
+			var meta codexLine
+			if json.Unmarshal(first, &meta) == nil && meta.Type == "session_meta" {
+				provider = meta.Payload.ModelProvider
+			}
 		}
 	}
 	if _, err := f.Seek(cursor.Offset, io.SeekStart); err != nil {
@@ -144,13 +147,13 @@ func HarvestCodexUsage(transcript, cursorDir string) ([]model.Input, func() erro
 		inputs = append(inputs, in)
 	}
 	commit := func() error {
-		if offset == cursor.Offset {
+		if offset == cursor.Offset && provider == cursor.Provider {
 			return nil
 		}
 		if err := os.MkdirAll(cursorDir, 0700); err != nil {
 			return err
 		}
-		data, _ := json.Marshal(geminiCursor{Path: transcript, Dev: dev, Ino: ino, Offset: offset})
+		data, _ := json.Marshal(geminiCursor{Path: transcript, Dev: dev, Ino: ino, Offset: offset, Provider: provider})
 		return replaceFile(cursorPath, data)
 	}
 	return inputs, commit, nil

@@ -490,20 +490,25 @@ func (a *App) recordHook(ctx context.Context, s *store.Store, harness string, ra
 	// Gemini and Codex hooks carry no usage: read it from the transcript the
 	// hook names, at turn and session boundaries.
 	harvest, usageType := (func(string, string) ([]model.Input, func() error, error))(nil), ""
+	transcript, agent := fields.TranscriptPath, ""
 	switch {
 	case harness == "gemini" && (input.Type == "AfterAgent" || input.Type == "SessionEnd" || input.Type == "PreCompress"):
 		harvest, usageType = adapters.HarvestGeminiUsage, adapters.GeminiUsageType
 	case harness == "codex" && (input.Type == "Stop" || input.Type == "SessionEnd" || input.Type == "PreCompact" || input.Type == "Interrupt"):
 		harvest, usageType = adapters.HarvestCodexUsage, adapters.CodexUsageType
+	case harness == "codex" && input.Type == "SubagentStop":
+		// A subagent writes its own rollout; its usage is the subagent's.
+		harvest, usageType = adapters.HarvestCodexUsage, adapters.CodexUsageType
+		transcript, agent = fields.AgentTranscriptPath, input.AgentID
 	}
 	if harvest != nil {
 		project, err := s.Project(ctx)
 		harvestErr := err
 		if err == nil {
-			inputs, commit, err := harvest(fields.TranscriptPath, filepath.Join(project.Root, ".mnemo", "cursors"))
+			inputs, commit, err := harvest(transcript, filepath.Join(project.Root, ".mnemo", "cursors"))
 			harvestErr = err
 			if err == nil {
-				harvestErr = storeHarvest(ctx, s, input, harness, usageType, "", inputs, commit, record)
+				harvestErr = storeHarvest(ctx, s, input, harness, usageType, agent, inputs, commit, record)
 			}
 		}
 		if harvestErr != nil {
