@@ -1,5 +1,15 @@
 # Changelog
 
+## Unreleased
+
+- Ingest is faster: an event that cannot yield a cost row no longer
+  evaluates the cost projection. The prefilter is an exact superset of
+  the projection's filter: unprojectable payloads (invalid, or with
+  duplicate keys found by a Go detector fuzzed against SQLite's
+  json_tree) still go to SQL. Importing a real 25k-event history: 61 s →
+  47 s, same 7,895 cost rows. A test holds prefiltered materialization
+  equal to a full rebuild.
+
 ## v0.5.1
 
 - Fix: Claude Code and Codex send `PermissionRequest` without

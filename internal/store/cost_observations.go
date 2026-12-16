@@ -51,6 +51,9 @@ var costObserveSQL = `SELECT session_id, generation, fields FROM (` + costProjec
  UNION ALL SELECT min(sequence) FROM events WHERE session_id = ? AND harness = ?)`) + `) WHERE sequence = ?`
 
 func (s *Store) materializeCost(ctx context.Context, tx *sql.Tx, sequence int64, in model.Input) error {
+	if !costCandidate(in) {
+		return nil
+	}
 	observe, err := s.stmt(ctx, tx, costObserveSQL)
 	if err != nil {
 		return fmt.Errorf("prepare cost observation: %w", err)
