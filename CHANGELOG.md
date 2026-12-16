@@ -1,6 +1,14 @@
 # Changelog
 
-## Unreleased
+## v0.5.1
+
+- Fix: Claude Code and Codex send `PermissionRequest` without
+  `tool_use_id`, so every permission prompt became an action of its own,
+  and the call it gated showed no prompt. Prompts now join the latest
+  start of the same tool and input (same execution and agent) that has
+  no result yet. Found by a live Claude Code session in which a gated
+  call appeared as two actions. Recorded history is not rewritten: the
+  call ID is part of the Merkle leaf.
 
 - `mnemo doctor` counts the conversations each importer would find for
   the project (Claude transcripts, Gemini recordings, Codex rollouts) and

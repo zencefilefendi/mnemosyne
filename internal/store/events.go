@@ -143,6 +143,13 @@ func (s *Store) recordEvent(ctx context.Context, tx *sql.Tx, in model.Input, fin
 		}
 		in.ToolCallID = id
 	}
+	if (in.Harness == "claude" || in.Harness == "codex") && in.Type == "PermissionRequest" && in.ToolCallID == "" && in.ToolName != "" {
+		id, err := approvalCallID(ctx, tx, in)
+		if err != nil {
+			return model.Receipt{}, err
+		}
+		in.ToolCallID = id
+	}
 	receipt := model.Receipt{ID: model.NewID()}
 	receivedAt := model.Now()
 	if in.ReceivedAt != "" {

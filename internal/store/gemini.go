@@ -10,6 +10,8 @@ import (
 	"errors"
 	"fmt"
 	"strconv"
+
+	"github.com/zencefilefendi/mnemosyne/internal/model"
 )
 
 // Gemini CLI tool hooks carry no call ID: BeforeTool and AfterTool name the
@@ -61,4 +63,27 @@ func geminiCallID(ctx context.Context, tx *sql.Tx, source, eventType, toolName s
 		return "", fmt.Errorf("assign gemini call ordinal: %w", err)
 	}
 	return prefix + strconv.FormatInt(n, 10), nil
+}
+
+// approvalCallID gives a PermissionRequest the call ID of the start it
+// asks about. Claude Code and Codex send PermissionRequest without
+// tool_use_id (only tool_name and tool_input), so without this every
+// permission prompt became an action of its own and the call it gated
+// showed no approval. It joins the latest start of the same tool and input,
+// in the same execution and agent, that has no result yet.
+func approvalCallID(ctx context.Context, tx *sql.Tx, in model.Input) (string, error) {
+	var id string
+	err := tx.QueryRowContext(ctx, `SELECT s.tool_call_id FROM events s
+ WHERE s.session_id = ? AND s.harness = ? AND s.agent_id = ? AND s.type = 'PreToolUse' AND s.tool_name = ? AND s.tool_call_id <> ''
+ AND json_extract(CAST(s.payload AS TEXT), '$.tool_input') IS json_extract(?, '$.tool_input')
+ AND NOT EXISTS (SELECT 1 FROM events r WHERE r.session_id = s.session_id AND r.tool_call_id = s.tool_call_id
+ AND r.type IN ('PostToolUse','PostToolUseFailure'))
+ ORDER BY s.sequence DESC LIMIT 1`, in.SessionID, in.Harness, in.AgentID, in.ToolName, string(in.Payload)).Scan(&id)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", nil // nothing to join: it stays an observation of its own
+	}
+	if err != nil {
+		return "", fmt.Errorf("join permission request: %w", err)
+	}
+	return id, nil
 }
