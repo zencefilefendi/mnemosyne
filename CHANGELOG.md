@@ -1,5 +1,23 @@
 # Changelog
 
+## v0.3.0
+
+- `mnemo import gemini` backfills Gemini CLI chat recordings
+  (`~/.gemini/tmp/<project>/chats`, mapped by `projects.json`, older
+  path-hash directories too). Tool calls keep their real IDs; failures,
+  prompts and usage are imported, and usage is priced. Model replies and
+  thoughts are not imported. Re-imports add only new events, and
+  conversations captured live are left alone. Checked against a real
+  Gemini CLI 0.66 recording.
+- Stable SQL views: `v_actions` (held equal to `mnemo actions` by a test
+  across all harnesses and stages), `v_events`, `v_usage` and `v_sessions`.
+  Writers keep the definitions current.
+- New fuzz targets: Gemini recordings (any input imports as accepted
+  events, each call started and finished at most once) and MCP arguments
+  (no input reaches another command or option). They found that a call ID
+  listed in two messages would have made an import fail; it now counts
+  once.
+
 ## v0.2.1
 
 - Fix: the opencode plugin threw when it could not record, and opencode

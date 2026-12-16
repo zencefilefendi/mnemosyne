@@ -339,6 +339,10 @@ func Open(ctx context.Context, root string, writable bool) (*Store, error) {
 			s.Close()
 			return nil, err
 		}
+		if err := s.ensureViews(ctx); err != nil {
+			s.Close()
+			return nil, err
+		}
 	}
 	if err := s.validateSchema(ctx); err != nil {
 		s.Close()

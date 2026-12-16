@@ -274,6 +274,8 @@ projects/executions return 4.
 - mnemo --json targets [--scope FILE]; mnemo --json diff SESSION_A SESSION_B
 - mnemo --json verify; mnemo prove EVENT_ID; mnemo verify-proof FILE
 - mnemo mcp (the same reads as Model Context Protocol tools, on stdio)
+- sqlite3 -readonly .mnemo/events.sqlite with the views v_actions (same rules as actions), v_events (no payloads),
+  v_usage (raw usage metadata; price with mnemo cost) and v_sessions
 - mnemo version; mnemo COMMAND --help; mnemo skill [analyst]
 
 Global flags precede the command; command flags precede positional arguments.

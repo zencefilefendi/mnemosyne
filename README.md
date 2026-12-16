@@ -108,6 +108,7 @@ history from day one:
 ```sh
 mnemo import claude --dry-run    # what would be imported
 mnemo import claude              # prompts, tool calls and results, subagents, token usage
+mnemo import gemini              # Gemini CLI chat recordings (~/.gemini/tmp/<project>/chats)
 ```
 
 System prompts, thinking and assistant text are not imported, the same
@@ -150,6 +151,27 @@ for subdomains, IP, CIDR); deny wins and anything not allowed is out of scope.
 Targets come from network programs (curl, ssh, nmap, nc, dig, git, sqlmap,
 ffuf, ...), URLs in any tool input, and url/host fields of other tools. A
 script's own connections are not observed.
+
+## Query with SQL
+
+The database has stable, read-only views for `sqlite3`, notebooks and BI
+tools:
+
+```sh
+sqlite3 -readonly .mnemo/events.sqlite \
+  "SELECT tool_name, count(*), sum(tool_error) FROM v_actions GROUP BY 1 ORDER BY 2 DESC"
+```
+
+- **`v_actions`:** correlated tool actions with state, tool error, exit
+  code, reported duration, timestamps and input. These are the same
+  correlation and rules as `mnemo actions`, enforced by a test.
+- **`v_events`:** event metadata, without payloads.
+- **`v_usage`:** allowlisted usage metadata per observation. Merging,
+  deduplication and pricing are done by `mnemo --json cost`.
+- **`v_sessions`:** executions.
+
+Columns may be added but are never removed or renamed. Each writer brings
+the view definitions up to its own build.
 
 ## Agents query their own history (MCP)
 

@@ -44,7 +44,7 @@
 - [x] Eylemler: `claude_hook` kanalı, `PostToolUseFailure` → tool_error, `duration_ms`
 - [x] Anthropic fiyat kataloğu (resmî sayfa, 2026-12-15) + 5 dk / 1 saat önbellek yazma ayrımı; Haiku 5.5 100k kademesi
 - [x] Fast mode, ABD bölgesi, web araması, priority tier, fallback kredisi: fiyatlanmıyor ama açıkça raporlanıyor
-- [ ] Genel adaptör spesifikasyonu (Gemini CLI, opencode…)
+- [x] Gemini CLI ve opencode adaptörleri (v0.2.0), `import gemini` (v0.3.0)
 
 ### Faz 1 — Depolama ve ölçek (1. kısım ✅)
 - [x] Profil: sorgu süresinin 2/3'ü geçici tabloların diske taşmasıydı → `temp_store=MEMORY`
@@ -66,9 +66,9 @@
 - [x] Bellek eşlemeli okuma (`mmap_size`): sayfa başına `pread` sistem çağrısı kalktı (10k aramada 15 → 8 ms)
 - [x] Özet artık zaman çizelgesini yalnızca `--previews` ile kuruyor (girişli/girişsiz toplamların eşitliği testli)
 - [x] Oturum özeti 100k olaylı projede, 2.000 olaylık oturum için: 231 ms (oturum boyutuyla doğrusal, proje boyutundan bağımsız)
-- [ ] **Proje geneli maliyet: 100k olayda 1,7 s** (olay başına ~12 µs JSON süzme). Çözüm: maliyet gözlemlerini de yazma anında türetmek
+- [x] **Proje geneli maliyet: 100k olayda 1,7 s** (olay başına ~12 µs JSON süzme). Çözüm: maliyet gözlemlerini de yazma anında türetmek
   (kullanım taşıyan olaylar + ayrıştırılamayan olaylar). Yük doğrulamasını önbelleğe almak tek başına yalnızca %21 kazandırıyor (ölçüldü), bu yüzden ayrı şema sürümüne değmez.
-- [ ] 1M olay ölçümü
+- [x] 1M olay ölçümü (v0.2.0)
 
 ### Faz 2 — Kayıpsız, bloklamayan ingest ✅ (Claude Code + Codex)
 Ölçüm önce: hook gecikmesinin çoğu SQLite değil süreç başlatmaydı (boş Go 8,7 ms; mnemo +7 ms,
@@ -85,7 +85,7 @@ bunun 5,3 ms'si modernc libc'nin netdb init'i). Kabukla spool 33 ms tuttu (her h
 | Eski: sh + mnemo hook | 34,7 ms | 50,9 ms | 58,7 ms |
 | Yeni: sh + mnemo-hook | 25,9 ms | 29,1 ms | 30,3 ms |
 
-- [ ] Pi/omp TS eklentileri hâlâ `spawnSync mnemo ingest` kullanıyor → doğrudan spool dosyası yazsınlar (süreç başlatmadan)
+- [x] Pi/omp TS eklentileri hâlâ `spawnSync mnemo ingest` kullanıyor → doğrudan spool dosyası yazsınlar (süreç başlatmadan)
 - [ ] Spool için disk-dolu (ENOSPC) hata enjeksiyonu testi
 
 ### Faz 4 — Güvenlik ve kanıt bütünlüğü (büyük kısmı ✅)
@@ -121,7 +121,7 @@ bunun 5,3 ms'si modernc libc'nin netdb init'i). Kabukla spool 33 ms tuttu (her h
 - [x] Algoritmik derinleştirme (2026-12-15): boşluklu kapalı PrefixSpan (kaba kuvvete karşı özellik testi), `mnemo errors`
   (şablon + MinHash LSH 128/32×4 + Jaccard ≥ 0,6 + union-find), `mnemo anomalies` (Iglewicz–Hoaglin dayanıklı z, zamansal yenilik),
   Hirschberg doğrusal bellekli LCS, hedeflerde gerçek TLD şartı (git ayar anahtarları ve Go seçicileri host sayılmıyor)
-- [ ] Kararlı SQL view'ları (`v_actions`, `v_usage`) resmi sorgu API'si olarak
+- [x] Kararlı SQL view'ları (`v_actions`, `v_events`, `v_usage`, `v_sessions`; v0.3.0)
 
 ### Faz 6 — Arayüz ve dışa aktarma (web arayüzü ✅)
 - [x] `mnemo ui`: gömülü, bağımlılıksız, salt-okunur yerel web arayüzü (oturumlar, özet+maliyet, zaman çizelgesi,
