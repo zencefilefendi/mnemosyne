@@ -71,6 +71,7 @@ mnemo timeline --session SESSION_ID
 mnemo actions --search "python3 -c"
 mnemo action --input --output ACTION_ID
 mnemo cost --session SESSION_ID --group-by model
+mnemo cost --group-by execution      # the whole project, one row per execution
 mnemo scope create assessment-1    # freeze a review boundary
 mnemo doctor
 mnemo skill                        # guide for agents

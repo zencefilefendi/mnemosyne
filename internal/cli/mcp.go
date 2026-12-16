@@ -80,8 +80,8 @@ var (
 			[]mcpParam{sessions, through}},
 		{"diff", "Compare two executions", "Step-by-step alignment of two executions: added, removed, fixed and broke.", []string{"diff"},
 			[]mcpParam{p("by", "string", "family or signature"), through, pos("session_a", "First execution ID"), pos("session_b", "Second execution ID")}},
-		{"cost", "Estimate model cost", "Model cost with evidence coverage and pricing provenance.", []string{"cost"},
-			[]mcpParam{session, p("group_by", "string", "session, model or agent"), p("details", "boolean", "Include per-response records")}},
+		{"cost", "Estimate model cost", "API-equivalent model cost with evidence coverage and pricing provenance, for one execution or, when session is omitted, the whole project in one call.", []string{"cost"},
+			[]mcpParam{session, p("group_by", "string", "session (totals only, default), execution (one row per execution), model or agent"), p("details", "boolean", "Include per-response records")}},
 		{"verify", "Verify the evidence log", "Recompute the Merkle log from the database and check every signed tree head.", []string{"verify"}, nil},
 	}
 )

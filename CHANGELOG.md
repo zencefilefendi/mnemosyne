@@ -1,5 +1,20 @@
 # Changelog
 
+## v0.8.0
+
+- **`mnemo cost` without `--session` covers the whole project**, and
+  `--group-by execution` gives one row per execution. Over MCP, `cost`
+  with no arguments now returns the project total in one call.
+  - Found by asking a real Claude Code session (Haiku, synthetic demo
+    project) four questions through the MCP server. It got all four
+    right, but had to call `cost` once per execution and add the results
+    up by hand.
+  - With this change the same questions take 4 tool calls instead of 15
+    and 6 turns instead of 18, at 0.0025 instead of 0.0085 USD of model
+    time, and the total is the tool's exact figure.
+  - `cost` with no arguments used to be a usage error; `--session ""` still
+    is.
+
 ## v0.7.1
 
 - **Hooks start 22% faster: 13.9 ms → 10.9 ms per tool call** on a

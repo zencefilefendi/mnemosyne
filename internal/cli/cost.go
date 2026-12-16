@@ -13,9 +13,9 @@ import (
 func (a *App) cost(ctx context.Context, args []string) error {
 	f := a.flags("cost")
 	q := cost.Selection{}
-	session := f.String("session", "", "capture execution ID (required)")
+	session := f.String("session", "", "capture execution ID (omit for the whole project)")
 	f.Int64Var(&q.ThroughSequence, "through", 0, "inclusive snapshot sequence")
-	group := f.String("group-by", "session", "session, agent, or model")
+	group := f.String("group-by", "session", "session (totals only), execution, agent, or model")
 	pricing := f.String("pricing", "", "explicit replacement pricing catalog JSON")
 	details := f.Bool("details", false, "include usage and evidence references")
 	basis := f.String("basis", "standard", "standard or observed API-equivalent pricing")
@@ -32,11 +32,13 @@ func (a *App) cost(ctx context.Context, args []string) error {
 			pricingSet = true
 		}
 	})
-	if f.NArg() != 0 || strings.TrimSpace(*session) == "" || q.ThroughSequence < 0 || (throughSet && q.ThroughSequence == 0) || (pricingSet && *pricing == "") {
-		return usage("cost requires --session ID, no positional arguments, and a positive --through sequence when supplied")
+	sessionSet := false
+	f.Visit(func(v *flag.Flag) { sessionSet = sessionSet || v.Name == "session" })
+	if f.NArg() != 0 || (sessionSet && strings.TrimSpace(*session) == "") || q.ThroughSequence < 0 || (throughSet && q.ThroughSequence == 0) || (pricingSet && *pricing == "") {
+		return usage("cost takes no positional arguments, a non-empty --session ID when given (omit it for the whole project), and a positive --through sequence when supplied")
 	}
-	if *group != "session" && *group != "agent" && *group != "model" {
-		return usage("cost: --group-by must be session, agent, or model")
+	if *group != "session" && *group != "execution" && *group != "agent" && *group != "model" {
+		return usage("cost: --group-by must be session, execution, agent, or model")
 	}
 	if *basis != "standard" && *basis != "observed" {
 		return usage("cost: --basis must be standard or observed")
@@ -46,7 +48,9 @@ func (a *App) cost(ctx context.Context, args []string) error {
 			return usage("cost: --pricing-at requires standard basis and RFC3339 time")
 		}
 	}
-	q.SessionIDs = []string{*session}
+	if *session != "" {
+		q.SessionIDs = []string{*session} // empty: every execution in the project
+	}
 	catalog, err := cost.LoadCatalog(*pricing)
 	if err != nil {
 		return err
@@ -65,7 +69,11 @@ func (a *App) cost(ctx context.Context, args []string) error {
 		return a.print(report, "")
 	}
 	var b strings.Builder
-	fmt.Fprintf(&b, "%s  through=%d  accounting=%s\n", terminalText(report.SessionID, false), report.ThroughSequence, report.AccountingVersion)
+	scope := "project"
+	if report.SessionID != "" {
+		scope = terminalText(report.SessionID, false)
+	}
+	fmt.Fprintf(&b, "%s  through=%d  accounting=%s\n", scope, report.ThroughSequence, report.AccountingVersion)
 	fmt.Fprintf(&b, "Pricing: %s  %s  date basis=%s\n", terminalText(report.PricingVersion, false), report.PricingHash, report.TimeBasis)
 	fmt.Fprintf(&b, "Valuation: %s  pricing_at=%s\n", report.PricingBasis, knownText(report.PricingAt))
 	b.WriteString("API-equivalent estimate, not a verified bill or subscription spend.\n")
@@ -74,9 +82,16 @@ func (a *App) cost(ctx context.Context, args []string) error {
 		fmt.Fprintf(&b, "  Effective: %s until=%s source=%s retrieved=%s\n", terminalText(rate.EffectiveFrom, false), knownText(rate.EffectiveUntil), terminalText(rate.Source, false), terminalText(rate.RetrievedAt, false))
 		fmt.Fprintf(&b, "  Input context: min=%d max=%s (inclusive)\n", rate.ContextMin, costToken(rate.ContextMax))
 	}
-	writeCostGroup(&b, "Session", report.Summary)
+	total := "Session"
+	if report.SessionID == "" {
+		total = "Project"
+	}
+	writeCostGroup(&b, total, report.Summary)
 	for _, row := range report.Groups {
 		label := "Agent " + knownText(row.AgentID)
+		if *group == "execution" {
+			label = "Execution " + terminalText(row.SessionID, false)
+		}
 		if *group == "model" {
 			label = fmt.Sprintf("Model %s/%s tier=%s", knownText(row.Provider), knownText(row.Model), knownText(row.ServiceTier))
 		}

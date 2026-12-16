@@ -104,11 +104,14 @@ func TestCostCLIErrorsAndHelpDoNotInitialize(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(root, ".mnemo")); !os.IsNotExist(err) {
 		t.Fatalf("help created state: %v", err)
 	}
-	for _, args := range [][]string{{"cost"}, {"cost", "--session", "x", "--group-by", "tool"}, {"cost", "--session", "x", "--through", "0"}, {"cost", "--session", "x", "--through", "-1"}, {"cost", "--session", "x", "extra"}, {"cost", "--session", "x", "--pricing", ""}} {
+	for _, args := range [][]string{{"cost", "--session", ""}, {"cost", "--group-by", "tool"}, {"cost", "--session", "x", "--group-by", "tool"}, {"cost", "--session", "x", "--through", "0"}, {"cost", "--session", "x", "--through", "-1"}, {"cost", "--session", "x", "extra"}, {"cost", "--session", "x", "--pricing", ""}} {
 		code, out, _ := invoke(t, root, "", args...)
 		if code != 2 || out != "" {
 			t.Fatalf("%v: code=%d out=%s", args, code, out)
 		}
+	}
+	if code, out, _ := invoke(t, root, "", "--json", "cost"); code != 4 || out != "" {
+		t.Fatalf("project-wide cost without a project: code=%d out=%s", code, out)
 	}
 	code, out, _ := invoke(t, root, "", "--json", "cost", "--session", "missing")
 	if code != 4 || out != "" {
@@ -118,5 +121,48 @@ func TestCostCLIErrorsAndHelpDoNotInitialize(t *testing.T) {
 	code, out, _ = invoke(t, root, "", "--json", "cost", "--session", "missing")
 	if code != 4 || out != "" {
 		t.Fatalf("missing session code=%d out=%s", code, out)
+	}
+}
+
+// Without --session, cost covers the whole project in one call: the same
+// totals as adding up every execution, and one row each with
+// --group-by execution. An agent asking over MCP needs no per-execution loop.
+func TestCostProjectWide(t *testing.T) {
+	root := t.TempDir()
+	mustInvoke(t, root, "", "init")
+	catalog := costCatalogFixture(t)
+	for _, c := range []struct{ session, response, usage string }{
+		{"exec-a", "response-a", `{"input":100,"cacheRead":200,"cacheWrite":0,"output":10,"totalTokens":310}`},
+		{"exec-b", "response-b", `{"input":0,"cacheRead":0,"cacheWrite":0,"output":5,"totalTokens":5}`},
+	} {
+		raw := `{"type":"message_end","message":{"role":"assistant","responseId":"` + c.response + `","provider":"test-provider","model":"test-model","serviceTier":"default","stopReason":"stop","usage":` + c.usage + `}}`
+		mustInvoke(t, root, raw, "--json", "ingest", "--harness", "omp", "--session", c.session, "--source-session", "thread-"+c.session, "--agent", "main")
+	}
+	report := func(args ...string) cost.Report {
+		var r cost.Report
+		if err := json.Unmarshal([]byte(mustInvoke(t, root, "", append([]string{"--json", "cost", "--pricing", catalog}, args...)...)), &r); err != nil {
+			t.Fatal(err)
+		}
+		return r
+	}
+	project := report()
+	a, b := report("--session", "exec-a"), report("--session", "exec-b")
+	if project.SessionID != "" || project.Summary.Coverage.Responses != 2 || len(project.Summary.Calculated) != 1 || project.Summary.Calculated[0].Value != "0.00037" {
+		t.Fatalf("project total: %+v", project.Summary)
+	}
+	if a.Summary.Calculated[0].Value != "0.00032" || b.Summary.Calculated[0].Value != "0.00005" {
+		t.Fatalf("per execution: %+v %+v", a.Summary.Calculated, b.Summary.Calculated)
+	}
+	byExecution := report("--group-by", "execution")
+	if len(byExecution.Groups) != 2 || byExecution.Groups[0].SessionID != "exec-a" || byExecution.Groups[0].Calculated[0].Value != "0.00032" ||
+		byExecution.Groups[1].SessionID != "exec-b" || byExecution.Groups[1].Calculated[0].Value != "0.00005" {
+		t.Fatalf("group by execution: %+v", byExecution.Groups)
+	}
+	if text := mustInvoke(t, root, "", "cost", "--pricing", catalog, "--group-by", "execution"); !strings.HasPrefix(text, "project ") || !strings.Contains(text, "Execution exec-a") {
+		t.Fatalf("text report: %s", text)
+	}
+	replies := mcpSession(t, root, `{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"cost","arguments":{}}}`)
+	if len(replies) != 1 || replies[0].Result.IsError || !strings.Contains(replies[0].Result.Content[0].Text, `"responses":2`) {
+		t.Fatalf("MCP project cost: %+v", replies)
 	}
 }
