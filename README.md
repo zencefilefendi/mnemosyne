@@ -109,6 +109,7 @@ history from day one:
 mnemo import claude --dry-run    # what would be imported
 mnemo import claude              # prompts, tool calls and results, subagents, token usage
 mnemo import gemini              # Gemini CLI chat recordings (~/.gemini/tmp/<project>/chats)
+mnemo import codex               # Codex threads (~/.codex/sessions rollouts)
 ```
 
 System prompts, thinking and assistant text are not imported, the same

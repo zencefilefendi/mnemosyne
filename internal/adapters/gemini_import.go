@@ -88,9 +88,11 @@ func geminiWithin(path, root string) bool {
 	return within(path, root) || within(resolved(path), resolved(root))
 }
 
+// within reports whether path is dir or below it. The root contains
+// everything: a separator-suffix test would make it "//" and match nothing.
 func within(path, dir string) bool {
-	path, dir = filepath.Clean(path), filepath.Clean(dir)
-	return path == dir || strings.HasPrefix(path, dir+string(filepath.Separator))
+	rel, err := filepath.Rel(filepath.Clean(dir), filepath.Clean(path))
+	return err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator))
 }
 
 type geminiToolCall struct {

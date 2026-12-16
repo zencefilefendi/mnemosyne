@@ -50,6 +50,9 @@ type geminiCursor struct {
 	Offset int64  `json:"offset"`
 	// Provider caches what Codex names once, on a rollout's first line.
 	Provider string `json:"provider,omitempty"`
+	// Model is the latest turn_context model, for usage records that name
+	// none and whose turn context was read by an earlier harvest.
+	Model string `json:"model,omitempty"`
 }
 
 // HarvestGeminiUsage returns one usage observation per Gemini response with

@@ -45,9 +45,11 @@ func transcriptCwd(path string) string {
 	return ""
 }
 
+// within reports whether path is dir or below it. The root contains
+// everything: a separator-suffix test would make it "//" and match nothing.
 func within(path, dir string) bool {
-	path, dir = filepath.Clean(path), filepath.Clean(dir)
-	return path == dir || strings.HasPrefix(path, dir+string(filepath.Separator))
+	rel, err := filepath.Rel(filepath.Clean(dir), filepath.Clean(path))
+	return err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator))
 }
 
 type importLine struct {
@@ -66,10 +68,13 @@ type importLine struct {
 
 func (a *App) importHistory(ctx context.Context, args []string) error {
 	if len(args) > 0 && args[0] == "gemini" {
-		return a.importGemini(ctx, args[1:])
+		return a.importRecordings(ctx, args[1:], geminiSource)
+	}
+	if len(args) > 0 && args[0] == "codex" {
+		return a.importRecordings(ctx, args[1:], codexSource)
 	}
 	if len(args) == 0 || args[0] != "claude" {
-		return usage("import supports: claude, gemini")
+		return usage("import supports: claude, gemini, codex")
 	}
 	f := a.flags("import")
 	cwd := f.String("cwd", "", "import conversations whose working directory is this directory or below it (default: project root)")
@@ -199,22 +204,70 @@ func geminiDir() string {
 	return filepath.Join(home, ".gemini")
 }
 
-// importGemini backfills Gemini CLI chat recordings as the events its hooks
+type recording struct{ path, cwd string }
+
+// recordingSource describes where a harness keeps its history and how one
+// file becomes the events its hooks produce.
+type recordingSource struct {
+	harness, label, dirFlag, dirHelp, defaultDir, missing string
+	find                                                  func(dir, root string) ([]recording, error)
+	read                                                  func(path string) (adapters.Transcript, error)
+}
+
+var geminiSource = recordingSource{
+	harness: "gemini", label: "Gemini CLI recordings", dirFlag: "gemini-dir", dirHelp: "Gemini CLI directory (holds projects.json and tmp/)",
+	defaultDir: geminiDir(),
+	missing:    "No recordings matched. Gemini CLI records chats under <gemini-dir>/tmp/<project>/chats; use --cwd or --gemini-dir to select others.\n",
+	find: func(dir, root string) ([]recording, error) {
+		found, err := adapters.FindGeminiRecordings(dir, root)
+		out := make([]recording, len(found))
+		for i, r := range found {
+			out[i] = recording{r.Path, r.Cwd}
+		}
+		return out, err
+	},
+	read: adapters.ReadGeminiRecording,
+}
+
+var codexSource = recordingSource{
+	harness: "codex", label: "Codex rollouts", dirFlag: "codex-home", dirHelp: "Codex home (holds sessions/ and archived_sessions/)",
+	defaultDir: codexHome(),
+	missing:    "No rollouts matched. Codex keeps threads under <codex-home>/sessions; use --cwd or --codex-home to select others.\n",
+	find: func(dir, root string) ([]recording, error) {
+		found, err := adapters.FindCodexRollouts(dir, root)
+		out := make([]recording, len(found))
+		for i, r := range found {
+			out[i] = recording{r.Path, r.Cwd}
+		}
+		return out, err
+	},
+	read: adapters.ReadCodexRollout,
+}
+
+func codexHome() string {
+	if dir := os.Getenv("CODEX_HOME"); dir != "" {
+		return dir
+	}
+	home, _ := os.UserHomeDir()
+	return filepath.Join(home, ".codex")
+}
+
+// importRecordings backfills a harness's history as the events its hooks
 // produce, through the same path as Claude imports: known events are
 // skipped, conversations captured live are left alone, redaction and the
 // Merkle log apply.
-func (a *App) importGemini(ctx context.Context, args []string) error {
-	f := a.flags("import gemini")
+func (a *App) importRecordings(ctx context.Context, args []string, src recordingSource) error {
+	f := a.flags("import " + src.harness)
 	cwd := f.String("cwd", "", "import conversations of this project directory or below it (default: project root)")
-	source := f.String("gemini-dir", geminiDir(), "Gemini CLI directory (holds projects.json and tmp/)")
+	source := f.String(src.dirFlag, src.defaultDir, src.dirHelp)
 	dryRun := f.Bool("dry-run", false, "report what would be imported without writing")
-	includeActive := f.Bool("include-active", false, "also import recordings modified in the last --active-window")
-	window := f.Duration("active-window", 5*time.Minute, "a recording modified this recently may still be running")
+	includeActive := f.Bool("include-active", false, "also import files modified in the last --active-window")
+	window := f.Duration("active-window", 5*time.Minute, "a file modified this recently may still be running")
 	if err := parse(f, args); err != nil {
 		return err
 	}
 	if f.NArg() != 0 {
-		return usage("import gemini takes no positional arguments")
+		return usage("import %s takes no positional arguments", src.harness)
 	}
 	s, err := a.open(ctx, !*dryRun)
 	if err != nil {
@@ -231,18 +284,18 @@ func (a *App) importGemini(ctx context.Context, args []string) error {
 			return err
 		}
 	}
-	recordings, err := adapters.FindGeminiRecordings(*source, filter)
+	recordings, err := src.find(*source, filter)
 	if err != nil {
 		return err
 	}
 	var lines []importLine
 	totals := map[string]int{}
 	for _, rec := range recordings {
-		t, err := adapters.ReadGeminiRecording(rec.Path)
+		t, err := src.read(rec.path)
 		if err != nil {
-			return fmt.Errorf("%s: %w", rec.Path, err)
+			return fmt.Errorf("%s: %w", rec.path, err)
 		}
-		line := importLine{Transcript: rec.Path, Cwd: rec.Cwd, Source: t.SourceSessionID, Events: len(t.Inputs),
+		line := importLine{Transcript: rec.path, Cwd: rec.cwd, Source: t.SourceSessionID, Events: len(t.Inputs),
 			ToolCalls: t.ToolCalls, Prompts: t.Prompts, Responses: t.Responses}
 		active := time.Since(t.Modified) < *window
 		switch {
@@ -253,7 +306,7 @@ func (a *App) importGemini(ctx context.Context, args []string) error {
 		case *dryRun:
 			line.Status = "would_import"
 		default:
-			r, err := s.ImportSession(ctx, "gemini", adapters.ImportAdapterVersion, t.SourceSessionID, rec.Cwd, t.First, t.Last, t.Inputs, !active)
+			r, err := s.ImportSession(ctx, src.harness, adapters.ImportAdapterVersion, t.SourceSessionID, rec.cwd, t.First, t.Last, t.Inputs, !active)
 			if err != nil {
 				return fmt.Errorf("import %s: %w", t.SourceSessionID, err)
 			}
@@ -264,7 +317,7 @@ func (a *App) importGemini(ctx context.Context, args []string) error {
 		lines = append(lines, line)
 	}
 	var b strings.Builder
-	fmt.Fprintf(&b, "Gemini CLI recordings under %s for %s\n", terminalText(*source, false), terminalText(filter, false))
+	fmt.Fprintf(&b, "%s under %s for %s\n", src.label, terminalText(*source, false), terminalText(filter, false))
 	for _, l := range lines {
 		fmt.Fprintf(&b, "  %-13s %s  events=%d recorded=%d tools=%d prompts=%d responses=%d\n",
 			l.Status, terminalText(l.Source, false), l.Events, l.Recorded, l.ToolCalls, l.Prompts, l.Responses)
@@ -273,9 +326,9 @@ func (a *App) importGemini(ctx context.Context, args []string) error {
 	if *dryRun {
 		fmt.Fprintf(&b, ", %d would be imported (dry run)", totals["would_import"])
 	}
-	fmt.Fprintf(&b, "\nEvents recorded: %d. Model replies and thoughts are not imported; credentials are redacted as for live capture.\n", totals["events"])
+	fmt.Fprintf(&b, "\nEvents recorded: %d. Model replies and reasoning are not imported; credentials are redacted as for live capture.\n", totals["events"])
 	if len(lines) == 0 {
-		b.WriteString("No recordings matched. Gemini CLI records chats under <gemini-dir>/tmp/<project>/chats; use --cwd or --gemini-dir to select others.\n")
+		b.WriteString(src.missing)
 	}
-	return a.print(map[string]any{"gemini_dir": *source, "cwd": filter, "conversations": lines, "totals": totals}, b.String())
+	return a.print(map[string]any{src.dirFlag: *source, "cwd": filter, "conversations": lines, "totals": totals}, b.String())
 }

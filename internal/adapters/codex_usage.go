@@ -24,14 +24,17 @@ const CodexUsageType = "codex_usage"
 
 // codexUsage is an allowlist: identity and counters, never content.
 type codexUsage struct {
-	Type       string          `json:"type"`
-	ResponseID string          `json:"response_id"`
-	Model      string          `json:"model,omitempty"`
-	Provider   string          `json:"model_provider,omitempty"`
-	TurnID     string          `json:"turn_id,omitempty"`
-	ThreadID   string          `json:"thread_id,omitempty"`
-	Timestamp  string          `json:"timestamp,omitempty"`
-	Usage      json.RawMessage `json:"usage"`
+	Type       string `json:"type"`
+	ResponseID string `json:"response_id"`
+	Model      string `json:"model,omitempty"`
+	// ModelSource is "turn_context" when the record named no model and the
+	// model Codex selected for its turn is used (codex 0.15x omits it).
+	ModelSource string          `json:"model_source,omitempty"`
+	Provider    string          `json:"model_provider,omitempty"`
+	TurnID      string          `json:"turn_id,omitempty"`
+	ThreadID    string          `json:"thread_id,omitempty"`
+	Timestamp   string          `json:"timestamp,omitempty"`
+	Usage       json.RawMessage `json:"usage"`
 }
 
 // Rollout lines are {timestamp, type, payload} (codex-rs RolloutLine).
@@ -44,6 +47,7 @@ type codexLine struct {
 		ResponseID    string          `json:"response_id"`
 		Model         string          `json:"model"`
 		TurnID        string          `json:"turn_id"`
+		Cwd           string          `json:"cwd"`
 		ThreadID      string          `json:"thread_id"`
 		Usage         json.RawMessage `json:"usage"`
 		ModelProvider string          `json:"model_provider"`
@@ -108,12 +112,21 @@ func HarvestCodexUsage(transcript, cursorDir string) ([]model.Input, func() erro
 	offset := cursor.Offset
 	order := []string{}
 	latest := map[string]codexUsage{}
+	turnModels := map[string]string{}
+	lastModel := cursor.Model
 	for {
 		line, _ := reader.ReadBytes('\n')
 		if len(line) == 0 || line[len(line)-1] != '\n' {
 			break // Only complete lines advance the cursor.
 		}
 		offset += int64(len(line))
+		if bytes.Contains(line, []byte(`"turn_context"`)) {
+			var tc codexLine
+			if json.Unmarshal(line, &tc) == nil && tc.Type == "turn_context" && tc.Payload.Model != "" {
+				turnModels[tc.Payload.TurnID], lastModel = tc.Payload.Model, tc.Payload.Model
+			}
+			continue
+		}
 		if !bytes.Contains(line, []byte(`"token_usage_record"`)) {
 			continue
 		}
@@ -130,8 +143,14 @@ func HarvestCodexUsage(transcript, cursorDir string) ([]model.Input, func() erro
 		if _, seen := latest[id]; !seen {
 			order = append(order, id)
 		}
-		latest[id] = codexUsage{Type: CodexUsageType, ResponseID: id, Model: l.Payload.Model, Provider: provider,
+		u := codexUsage{Type: CodexUsageType, ResponseID: id, Model: l.Payload.Model, Provider: provider,
 			TurnID: l.Payload.TurnID, ThreadID: l.Payload.ThreadID, Timestamp: l.Timestamp, Usage: usage.Bytes()}
+		if u.Model == "" {
+			if m := first(turnModels[u.TurnID], lastModel); m != "" {
+				u.Model, u.ModelSource = m, "turn_context"
+			}
+		}
+		latest[id] = u
 	}
 	inputs := make([]model.Input, 0, len(order))
 	for _, id := range order {
@@ -147,13 +166,13 @@ func HarvestCodexUsage(transcript, cursorDir string) ([]model.Input, func() erro
 		inputs = append(inputs, in)
 	}
 	commit := func() error {
-		if offset == cursor.Offset && provider == cursor.Provider {
+		if offset == cursor.Offset && provider == cursor.Provider && lastModel == cursor.Model {
 			return nil
 		}
 		if err := os.MkdirAll(cursorDir, 0700); err != nil {
 			return err
 		}
-		data, _ := json.Marshal(geminiCursor{Path: transcript, Dev: dev, Ino: ino, Offset: offset, Provider: provider})
+		data, _ := json.Marshal(geminiCursor{Path: transcript, Dev: dev, Ino: ino, Offset: offset, Provider: provider, Model: lastModel})
 		return replaceFile(cursorPath, data)
 	}
 	return inputs, commit, nil

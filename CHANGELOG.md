@@ -1,5 +1,25 @@
 # Changelog
 
+## v0.5.0
+
+- `mnemo import codex` backfills Codex threads from `~/.codex/sessions`
+  (and `archived_sessions`) rollouts whose thread ran in the project. It
+  imports user messages (the UserMessage items, not the context Codex
+  injects as user-role messages), tool calls with their call IDs and
+  outputs, failure and exit code from the matching completed item, and
+  per-response usage. Assistant text, reasoning, developer and base
+  instructions are never imported. Same path as the other importers:
+  re-imports add nothing, and threads captured live are left alone.
+  Checked against real Codex Desktop 0.153 rollouts: 2 threads, 43 events,
+  13 actions paired and 15 of 15 responses priced.
+- Codex usage records from 0.15x name no model. The model Codex selected
+  for the turn (`turn_context`) is used and marked
+  `model_source: turn_context`; the live harvest keeps it with the cursor
+  across harvests. Without this, real Codex usage stayed unpriced.
+- Fix: `import --cwd /` matched nothing (the root became a `//` prefix).
+  Both the Claude and the newer importers now compare paths with
+  `filepath.Rel`.
+
 ## v0.4.2
 
 - Fix: the SQL views were created only when a writer opened the database,

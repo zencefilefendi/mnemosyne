@@ -306,6 +306,7 @@ distinct from missing output. show reports a known process exit code or unknown.
 ## Writes and authorization
 
 Writes require user authorization to capture, configure, or export evidence:
+- import claude|gemini|codex [--dry-run]: backfills past conversations of the project as captured events (no assistant text).
 - attach gemini|opencode: Gemini CLI hooks in .gemini/settings.json (trusted folders; tool calls are paired by order of identical calls; usage from the chat recording, priced from the embedded Gemini API standard rates) or an opencode plugin in .opencode/plugins (failures come from tool error parts; opencode's cost estimate is the reported cost).
 - init: creates private SQLite state, adds .mnemo/ to .gitignore, installs the project skill and configures future capture for Pi, omp, Codex, Claude Code and opencode on PATH (Claude Code: hooks in .claude/settings.local.json; token usage is read from the transcript on Stop, SubagentStop, PreCompact and SessionEnd; actions use channel claude_hook, and PostToolUseFailure marks tool_error=true). Use init --storage-only for database setup alone.
 - attach pi|omp|codex: changes project-local harness config; preserves other hooks.
