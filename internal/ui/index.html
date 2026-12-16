@@ -83,6 +83,13 @@ details.data table { margin-top: 6px; } details.data th { position: static; back
 .items .n { font-weight: 650; font-variant-numeric: tabular-nums; min-width: 34px; }
 .items .t { font-family: var(--mono); font-size: 12px; word-break: break-word; }
 .pill { display: inline-block; font-size: 11px; padding: 1px 8px; border-radius: 999px; background: var(--latte); border: 1px solid var(--line); color: var(--dim); margin: 2px 4px 0 0; }
+.filters { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin: 0 0 14px; }
+.seg { display: inline-flex; background: var(--panel); border: 1px solid var(--line); border-radius: 999px; padding: 2px; }
+.seg button { background: none; border: 0; border-radius: 999px; padding: 5px 12px; font: inherit; font-size: 12px; color: var(--dim); cursor: pointer; }
+.seg button:hover { background: var(--panel2); }
+.seg button.on { background: var(--accent-soft); color: var(--ok); font-weight: 650; }
+.filters select { background: var(--panel); border: 1px solid var(--line); border-radius: 999px; padding: 5px 12px; font: inherit; font-size: 12px; color: var(--text); }
+.reloading { opacity: .45; transition: opacity .1s; pointer-events: none; }
 #tip { position: fixed; pointer-events: none; background: #3a2f26; color: #fbf7f0; font-size: 12px; padding: 6px 9px; border-radius: 8px; white-space: pre; z-index: 9; opacity: 0; transition: opacity .08s; box-shadow: 0 4px 14px rgba(58,47,38,.25); }
 </style>
 </head>
@@ -103,13 +110,17 @@ details.data table { margin-top: 6px; } details.data th { position: static; back
 "use strict";
 // All recorded text is untrusted: the DOM is built with textContent only.
 const token = new URLSearchParams(location.search).get("token") || "";
-const state = { session: null, tab: "overview", scopeAll: false, page: "dashboard" };
+const state = { session: null, tab: "overview", scopeAll: false, page: "dashboard", days: 0, harness: "" };
 // Deep links: #s=SESSION&t=TAB survive reloads and can be shared locally.
 const hash = new URLSearchParams(location.hash.slice(1));
 if (hash.get("s")) { state.session = hash.get("s"); state.page = "session"; }
+if (hash.get("d")) state.days = Number(hash.get("d")) || 0;
+if (hash.get("h")) state.harness = hash.get("h");
 if (hash.get("t")) state.tab = hash.get("t");
 function remember() {
-  const frag = state.page === "dashboard" ? "" : "#s=" + encodeURIComponent(state.session || "") + "&t=" + state.tab;
+  const frag = state.page === "dashboard"
+    ? (state.days || state.harness ? "#d=" + state.days + "&h=" + encodeURIComponent(state.harness) : "")
+    : "#s=" + encodeURIComponent(state.session || "") + "&t=" + state.tab;
   history.replaceState(null, "", location.pathname + location.search + frag);
 }
 
@@ -419,9 +430,13 @@ function barChart(rows, { value, label, part, color, partColor, format, tipLines
 }
 
 async function renderDashboard() {
-  show(el("div", { class: "dim" }, "Loading…"));
+  // Refetch keeps the frame: the previous render fades instead of vanishing.
+  const view = document.getElementById("view");
+  const current = view.firstElementChild;
+  if (current && current.classList.contains("dashboard")) current.classList.add("reloading");
+  else show(el("div", { class: "dim" }, "Loading…"));
   let d;
-  try { d = await api("/api/dashboard"); } catch (e) { return show(failure(e)); }
+  try { d = await api("/api/dashboard?days=" + state.days + "&harness=" + encodeURIComponent(state.harness)); } catch (e) { return show(failure(e)); }
   const a = d.actions, i = d.integrity, ex = d.executions;
   const rate = a.total ? (100 * a.failed / a.total) : 0;
   const harness = Object.entries(ex.by_harness).sort((x, y) => y[1] - x[1]).map(([h, n]) => `${h} ${n}`).join(" · ");
@@ -435,10 +450,10 @@ async function renderDashboard() {
     el("div", { class: "kpi latte" }, el("div", { class: "k" }, "API-equivalent cost"), el("div", { class: "v" }, money(d.cost.total)),
       el("div", { class: "s" }, `${fmt(d.cost.coverage.priced)} of ${fmt(d.cost.coverage.responses + d.cost.coverage.aggregate_turns)} priced · not a bill`)),
     el("div", { class: "kpi khaki", title: "Merkle root " + i.root }, el("div", { class: "k" }, "Evidence log"), integrity,
-      el("div", { class: "s" }, `${fmt(i.events)} events · ${i.signed_heads} signed · ${i.witnessed_heads} witnessed`)));
+      el("div", { class: "s" }, `whole log, not filtered · ${fmt(i.events)} events · ${i.signed_heads} signed · ${i.witnessed_heads} witnessed`)));
 
   const activity = el("div", { class: "panel wide" }, el("h3", {}, "Activity"),
-    el("div", { class: "sub" }, `Tool actions per day (UTC), last ${d.activity.length} active days`),
+    el("div", { class: "sub" }, `Tool actions per day (UTC), ${d.activity.length} active day${d.activity.length === 1 ? "" : "s"} in range`),
     legend([["succeeded", "var(--s1)"], ["outcome unknown", "var(--neutral)"], ["failed", "var(--s5)"]]),
     d.activity.length ? activityChart(d.activity) : el("div", { class: "empty" }, "No actions recorded yet."),
     dataTable(["day", "succeeded", "unknown", "failed"], d.activity.map((x) => [x.day, x.ok, x.other, x.failed])));
@@ -480,9 +495,25 @@ async function renderDashboard() {
           (s.novel_targets || []).length ? el("span", { class: "pill" }, `⚠ ${s.novel_targets.length} new host${s.novel_targets.length === 1 ? "" : "s"}`) : null)))))
       : el("div", { class: "empty" }, "Nothing unusual."));
 
-  show(el("div", {},
+  const pick = (days, harness) => { state.days = days; state.harness = harness; remember(); renderDashboard(); };
+  const presets = [[7, "Last 7 days"], [30, "Last 30 days"], [90, "Last 90 days"], [0, "All time"]];
+  const filters = el("div", { class: "filters" },
+    el("div", { class: "seg", role: "group", "aria-label": "Date range" }, presets.map(([n, label]) =>
+      el("button", { class: state.days === n ? "on" : "", "aria-pressed": String(state.days === n), onclick: () => pick(n, state.harness) }, (state.days === n ? "✓ " : "") + label))),
+    el("select", { "aria-label": "Harness", onchange: (e) => pick(state.days, e.target.value) },
+      el("option", { value: "" }, "All harnesses"),
+      d.scope.harnesses.map((h) => el("option", h === state.harness ? { value: h, selected: "" } : { value: h }, h))));
+  const harnessCosts = d.cost.by_harness.filter((h) => usd(h.amounts) > 0).sort((x, y) => usd(y.amounts) - usd(x.amounts));
+  const harnessPanel = el("div", { class: "panel" }, el("h3", {}, "Cost by harness"),
+    el("div", { class: "sub" }, "Which agent the spend came from"),
+    harnessCosts.length ? barChart(harnessCosts, {
+      value: (h) => usd(h.amounts), label: (h) => h.label, color: "var(--s4)", format: (h) => money(h.amounts),
+      tipLines: (h) => [h.label, money(h.amounts), `${fmt(h.responses)} responses`],
+    }) : el("div", { class: "empty" }, "No priced usage in this range."),
+    dataTable(["harness", "cost", "responses"], d.cost.by_harness.map((h) => [h.label, money(h.amounts), h.responses])));
+  show(el("div", { class: "dashboard" },
     el("div", { class: "dash-head" }, el("h1", {}, "Project overview"), el("span", { class: "dim" }, `through event ${fmt(d.through_sequence)}`)),
-    kpis, el("div", { class: "grid2" }, activity, costPanel, toolsPanel, errorsPanel, anomalyPanel)));
+    filters, kpis, el("div", { class: "grid2" }, activity, costPanel, harnessPanel, toolsPanel, errorsPanel, anomalyPanel)));
 }
 document.getElementById("home").addEventListener("click", () => { state.page = "dashboard"; state.session = null; render(); loadSessions(); });
 document.addEventListener("keydown", (e) => { if (e.key === "Escape") document.getElementById("drawer").classList.remove("open"); });

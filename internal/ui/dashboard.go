@@ -2,6 +2,7 @@ package ui
 
 import (
 	"context"
+	"fmt"
 	"net/http"
 	"sort"
 	"time"
@@ -9,6 +10,7 @@ import (
 	"github.com/zencefilefendi/mnemosyne/internal/analysis"
 	"github.com/zencefilefendi/mnemosyne/internal/checkpoint"
 	"github.com/zencefilefendi/mnemosyne/internal/cost"
+	"github.com/zencefilefendi/mnemosyne/internal/model"
 	"github.com/zencefilefendi/mnemosyne/internal/store"
 	"github.com/zencefilefendi/mnemosyne/internal/witness"
 )
@@ -37,17 +39,84 @@ type modelCost struct {
 	Tokens    cost.TokenSubtotal `json:"tokens"`
 }
 
+// dashboardScope is the slice every figure below the filter row shares: a
+// trailing window of days (0: all time) and one harness ("" : all).
+type dashboardScope struct {
+	days    int
+	harness string
+	cutoff  time.Time
+}
+
+func (sc dashboardScope) inRange(at string) bool {
+	if sc.days == 0 {
+		return true
+	}
+	t, err := time.Parse(time.RFC3339Nano, at)
+	return err == nil && !t.Before(sc.cutoff)
+}
+
 func (s *Server) dashboard(ctx context.Context, st *store.Store, r *http.Request) (any, error) {
-	actions, through, err := st.AnalysisActions(ctx, nil, 0)
+	window, err := intParam(r, "days", 0)
+	if err != nil || window < 0 || window > 3650 {
+		return nil, fmt.Errorf("%w: days must be 0..3650", model.ErrInvalid)
+	}
+	scope := dashboardScope{days: int(window), harness: r.URL.Query().Get("harness")}
+	if scope.days > 0 {
+		scope.cutoff = time.Now().UTC().AddDate(0, 0, -scope.days)
+	}
+	// Executions, and which of them the harness filter keeps.
+	harness := map[string]int{}
+	harnesses := map[string]bool{}
+	sessionHarness := map[string]string{}
+	executions := 0
+	for before := ""; ; {
+		page, err := st.Sessions(ctx, 10000, before)
+		if err != nil {
+			return nil, err
+		}
+		for _, row := range page {
+			harnesses[row.Harness] = true
+			sessionHarness[row.ID] = row.Harness
+			if scope.harness != "" && row.Harness != scope.harness {
+				continue
+			}
+			last := row.StartedAt
+			if row.EndedAt != "" {
+				last = row.EndedAt
+			}
+			if scope.days == 0 || scope.inRange(last) || row.EndedAt == "" {
+				harness[row.Harness]++
+				executions++
+			}
+		}
+		if len(page) < 10000 {
+			break
+		}
+		before = page[len(page)-1].ID
+	}
+	if scope.harness != "" && !harnesses[scope.harness] {
+		return nil, fmt.Errorf("%w: no executions of harness %q", model.ErrNotFound, scope.harness)
+	}
+	all, through, err := st.AnalysisActions(ctx, nil, 0)
 	if err != nil {
 		return nil, err
 	}
-	out := map[string]any{"through_sequence": through}
+	actions := make([]analysis.Action, 0, len(all))
+	for _, a := range all {
+		if (scope.harness == "" || sessionHarness[a.SessionID] == scope.harness) && scope.inRange(a.ReceivedAt) {
+			actions = append(actions, a)
+		}
+	}
+	names := make([]string, 0, len(harnesses))
+	for h := range harnesses {
+		names = append(names, h)
+	}
+	sort.Strings(names)
+	out := map[string]any{"through_sequence": through, "scope": map[string]any{"days": scope.days, "harness": scope.harness, "harnesses": names}}
 
 	// Activity per day, and outcomes overall.
 	days := map[string]*dayActivity{}
 	tools := map[string]*toolUse{}
-	harness := map[string]int{}
 	failed, ok := 0, 0
 	sessions := map[string]bool{}
 	for _, a := range actions {
@@ -103,24 +172,6 @@ func (s *Server) dashboard(ctx context.Context, st *store.Store, r *http.Request
 	out["activity"] = activity
 	out["tools"] = top
 
-	// Executions by harness.
-	for before := ""; ; {
-		page, err := st.Sessions(ctx, 10000, before)
-		if err != nil {
-			return nil, err
-		}
-		for _, row := range page {
-			harness[row.Harness]++
-		}
-		if len(page) < 10000 {
-			break
-		}
-		before = page[len(page)-1].ID
-	}
-	executions := 0
-	for _, n := range harness {
-		executions += n
-	}
 	out["executions"] = map[string]any{"total": executions, "with_actions": len(sessions), "by_harness": harness}
 
 	// Cost by model, standard valuation (as mnemo report).
@@ -132,7 +183,21 @@ func (s *Server) dashboard(ctx context.Context, st *store.Store, r *http.Request
 	if err != nil {
 		return nil, err
 	}
-	rep := cost.BuildReport(cost.ReportOptions{ThroughSequence: through, GroupBy: "model", Basis: "standard"}, catalog, snapshot.Records)
+	records := make([]cost.Record, 0, len(snapshot.Records))
+	byHarness := map[string][]cost.Record{}
+	for _, rec := range snapshot.Records {
+		if (scope.harness == "" || rec.Harness == scope.harness) && scope.inRange(rec.ObservedAt) {
+			records = append(records, rec)
+			byHarness[rec.Harness] = append(byHarness[rec.Harness], rec)
+		}
+	}
+	rep := cost.BuildReport(cost.ReportOptions{ThroughSequence: through, GroupBy: "model", Basis: "standard"}, catalog, records)
+	harnessCost := make([]modelCost, 0, len(byHarness))
+	for h, recs := range byHarness {
+		hr := cost.BuildReport(cost.ReportOptions{ThroughSequence: through, GroupBy: "model", Basis: "standard"}, catalog, recs)
+		harnessCost = append(harnessCost, modelCost{Label: h, Amounts: hr.Summary.Calculated, Responses: hr.Summary.Coverage.Responses, Tokens: hr.Summary.KnownTokens})
+	}
+	sort.Slice(harnessCost, func(i, j int) bool { return harnessCost[i].Label < harnessCost[j].Label })
 	models := make([]modelCost, 0, len(rep.Groups))
 	for _, g := range rep.Groups {
 		label := g.Model
@@ -141,7 +206,7 @@ func (s *Server) dashboard(ctx context.Context, st *store.Store, r *http.Request
 		}
 		models = append(models, modelCost{Label: label, Amounts: g.Calculated, Responses: g.Coverage.Responses, Tokens: g.KnownTokens})
 	}
-	out["cost"] = map[string]any{"total": rep.Summary.Calculated, "coverage": rep.Summary.Coverage, "by_model": models,
+	out["cost"] = map[string]any{"total": rep.Summary.Calculated, "coverage": rep.Summary.Coverage, "by_model": models, "by_harness": harnessCost,
 		"assumptions": rep.Summary.Assumptions, "pricing_version": rep.PricingVersion}
 
 	// Root causes and unusual executions.

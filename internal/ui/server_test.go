@@ -173,3 +173,27 @@ func TestDashboardAggregates(t *testing.T) {
 		t.Fatalf("raw markup in dashboard JSON: %s", body)
 	}
 }
+
+func TestDashboardScope(t *testing.T) {
+	server, ts := fixture(t)
+	for _, c := range []struct {
+		query string
+		code  int
+		want  string
+	}{
+		{"?days=7&harness=claude", 200, `"total":1`},
+		{"?days=7", 200, `"harnesses":["claude"]`},
+		{"?harness=pi", 404, ""},
+		{"?days=-1", 400, ""},
+		{"?days=x", 400, ""},
+	} {
+		res, body := get(t, ts.URL+"/api/dashboard"+c.query, "", server.Token())
+		if res.StatusCode != c.code || !strings.Contains(body, c.want) {
+			t.Fatalf("%s: %d %s", c.query, res.StatusCode, body)
+		}
+	}
+	_, body := get(t, ts.URL+"/api/dashboard", "", server.Token())
+	if !strings.Contains(body, `"by_harness":[`) { // fixture has no usage: the list is present and empty
+		t.Fatalf("cost by harness: %s", body)
+	}
+}

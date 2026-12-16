@@ -1,5 +1,17 @@
 # Changelog
 
+## v0.6.1
+
+- Dashboard filters, in one row above everything they scope:
+  - **Date range:** last 7 / 30 / 90 days, or all time.
+  - **Harness.**
+  
+  Every figure, chart and table re-renders on the same slice. The evidence
+  log stays whole-log and says so. The choice lives in the URL
+  (`#d=30&h=claude`), and a refetch fades the previous render instead of
+  blanking it.
+- Cost by harness: which agent the spend came from.
+
 ## v0.6.0
 
 - **Project dashboard.** `mnemo ui` opens on a project overview:
