@@ -1,5 +1,21 @@
 # Changelog
 
+## Unreleased
+
+- **Repeatable live Codex test** (`internal/livetest`). It runs the
+  Codex CLI through `mnemo run` against a scripted local Responses
+  server, over both the `mnemo-hook` path and the script path. It checks
+  that Codex reports no hook failure, that capture is complete, and that
+  both commands' exit codes and failures are right. It also checks that
+  `errors` names the failing command and that `verify` passes.
+  - It needs no account and no network model, and is skipped unless
+    `MNEMO_LIVE_CODEX` names a Codex binary.
+  - A weekly CI job installs the latest Codex from npm and runs it, so a
+    change in Codex's hook API is caught within a week.
+  - Reverting v0.10.0's zsh fix makes it fail.
+  - Codex runs hooks with the user's detected login shell, not `$SHELL`,
+    so the cross-shell unit test still covers the other shells.
+
 ## v0.10.0
 
 The first live test of Codex hooks. Codex CLI 0.178 was pointed at a

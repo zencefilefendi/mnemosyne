@@ -333,6 +333,16 @@ go test -run ^$ -bench QueriesAtScale ./internal/store
 
 CI runs the same gate on GitHub; run `scripts/check.sh` before pushing.
 
+Live harness test: real Codex hooks, run through `mnemo run` against a
+scripted local model server. Nothing leaves the machine and no account is
+needed. It is skipped unless you name a Codex binary; CI runs it weekly
+against the latest release:
+
+```sh
+npm install --prefix /tmp/codex @openai/codex
+MNEMO_LIVE_CODEX=/tmp/codex/node_modules/.bin/codex go test -v ./internal/livetest
+```
+
 ## License
 
 MIT. See [LICENSE](LICENSE). Original work © Graham Helton.

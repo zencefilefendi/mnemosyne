@@ -64,3 +64,24 @@ jobs:
         run: go run honnef.co/go/tools/cmd/staticcheck@latest ./...
       - name: govulncheck
         run: go run golang.org/x/vuln/cmd/govulncheck@latest ./...
+
+  # Live harness check: the latest Codex CLI from npm, driven by mnemo
+  # against a scripted local model server (internal/livetest). It tracks
+  # Codex releases, so it runs weekly and on demand rather than per push;
+  # no account or network model is used.
+  live-codex:
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-go@v6
+        with:
+          go-version: stable
+      - uses: actions/setup-node@v5
+        with:
+          node-version-file: .nvmrc
+      - name: install the latest Codex CLI
+        run: npm install --prefix "$RUNNER_TEMP/codex" --no-fund --no-audit @openai/codex@latest
+      - name: live Codex hooks
+        run: MNEMO_LIVE_CODEX="$RUNNER_TEMP/codex/node_modules/.bin/codex" go test -count=1 -v -run TestCodexHooksLive ./internal/livetest
