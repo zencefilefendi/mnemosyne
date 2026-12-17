@@ -26,11 +26,13 @@ func codexFixture(t *testing.T, cwd string) string {
 		`{"timestamp":"2026-12-10T10:00:02.000Z","type":"response_item","payload":{"type":"reasoning","id":"r1","summary":[],"encrypted_content":"ENCRYPTED"}}`,
 		`{"timestamp":"2026-12-10T10:00:03.000Z","type":"response_item","payload":{"type":"function_call","id":"fc1","call_id":"call-ok","name":"js","namespace":"mcp__cua_repl","arguments":"{\"code\":\"1+1\"}"}}`,
 		`{"timestamp":"2026-12-10T10:00:04.000Z","type":"response_item","payload":{"type":"function_call_output","call_id":"call-ok","output":[{"type":"input_text","text":"2"}]}}`,
-		`{"timestamp":"2026-12-10T10:00:04.100Z","type":"event_msg","payload":{"type":"item_completed","item":{"type":"McpToolCall","id":"call-ok","server":"cua_repl","tool":"js","arguments":{},"status":"completed","result":{"isError":false},"duration":{}}}}`,
+		`{"timestamp":"2026-12-10T10:00:04.100Z","type":"event_msg","payload":{"type":"item_completed","item":{"type":"McpToolCall","id":"call-ok","server":"cua_repl","tool":"js","arguments":{},"status":"completed","result":{"isError":false},"duration":{"secs":1,"nanos":500000000}}}}`,
 		`{"timestamp":"2026-12-10T10:00:05.000Z","type":"response_item","payload":{"type":"function_call","id":"fc2","call_id":"call-bad","name":"js","namespace":"mcp__cua_repl","arguments":"{\"code\":\"throw 1\"}"}}`,
 		`{"timestamp":"2026-12-10T10:00:06.000Z","type":"response_item","payload":{"type":"function_call_output","call_id":"call-bad","output":[{"type":"input_text","text":"Uncaught 1"}]}}`,
 		`{"timestamp":"2026-12-10T10:00:06.100Z","type":"event_msg","payload":{"type":"item_completed","item":{"type":"McpToolCall","id":"call-bad","server":"cua_repl","tool":"js","status":"failed","result":{},"duration":{}}}}`,
 		`{"timestamp":"2026-12-10T10:00:07.000Z","type":"response_item","payload":{"type":"custom_tool_call","id":"ct1","call_id":"call-exec","name":"exec","input":"ls -la","status":"completed"}}`,
+		// Code mode ran a command for that script: a nested call, seen only as its item.
+		`{"timestamp":"2026-12-10T10:00:07.900Z","type":"event_msg","payload":{"type":"item_completed","item":{"type":"CommandExecution","id":"exec-9","source":"unified_exec_startup","status":"completed","command":["/bin/zsh","-lc","go vet ./..."],"cwd":"/w","aggregated_output":"vet: bad","exit_code":2,"duration":{"secs":0,"nanos":2584}},"started_at_ms":1796896807500,"completed_at_ms":1796896807800}}`,
 		`{"timestamp":"2026-12-10T10:00:08.000Z","type":"response_item","payload":{"type":"custom_tool_call_output","call_id":"call-exec","output":[{"type":"input_text","text":"total 0"}]}}`,
 		`{"timestamp":"2026-12-10T10:00:09.000Z","type":"response_item","payload":{"type":"message","role":"assistant","phase":"final_answer","content":[{"type":"output_text","text":"ASSISTANT REPLY"}]}}`,
 		`{"timestamp":"2026-12-10T10:00:09.500Z","type":"token_usage_record","payload":{"thread_id":"th-1","turn_id":"t1","session_id":"th-1","root_turn_id":"t1","response_id":"resp_1","model":"gpt-5.5","usage":{"input_tokens":1000,"cached_input_tokens":400,"cache_write_input_tokens":0,"output_tokens":300,"reasoning_output_tokens":50,"total_tokens":1300},"turn_token_usage":{},"thread_token_usage":{}}}`,
@@ -71,10 +73,11 @@ func TestImportCodexRollouts(t *testing.T) {
 		t.Fatal("the user's prompt was not imported")
 	}
 	var actions []struct {
-		ID        string `json:"id"`
-		Tool      string `json:"tool_name"`
-		State     string `json:"state"`
-		ToolError *bool  `json:"tool_error"`
+		ID        string   `json:"id"`
+		Tool      string   `json:"tool_name"`
+		State     string   `json:"state"`
+		ToolError *bool    `json:"tool_error"`
+		Duration  *float64 `json:"reported_duration_ms"`
 	}
 	json.Unmarshal([]byte(mustInvoke(t, root, "", "--json", "actions")), &actions)
 	got := []string{}
@@ -85,9 +88,17 @@ func TestImportCodexRollouts(t *testing.T) {
 		}
 		got = append(got, a.Tool+":"+a.State+":"+outcome)
 	}
-	want := "mcp__cua_repl__js:result_observed:ok mcp__cua_repl__js:result_observed:failed exec:result_observed:unknown"
+	want := "mcp__cua_repl__js:result_observed:ok mcp__cua_repl__js:result_observed:failed exec:result_observed:unknown Bash:result_observed:failed"
 	if strings.Join(got, " ") != want {
 		t.Fatalf("actions:\n got %v\nwant %v", got, want)
+	}
+	// Codex's own duration for the MCP call; none for an item that gave none.
+	if actions[0].Duration == nil || *actions[0].Duration != 1500 || actions[1].Duration != nil {
+		t.Fatalf("reported durations: %v %v", actions[0].Duration, actions[1].Duration)
+	}
+	// The nested command is analyzed as the command it ran.
+	if out := mustInvoke(t, root, "", "errors"); !strings.Contains(out, "go vet") {
+		t.Fatalf("errors should name the nested command:\n%s", out)
 	}
 	var detail struct {
 		Output struct {

@@ -66,11 +66,18 @@ func shape(arg string) string {
 	return arg
 }
 
-func inputCommand(input json.RawMessage) (string, bool) {
+func inputCommand(input json.RawMessage, shell bool) (string, bool) {
 	var v struct {
 		Command json.RawMessage `json:"command"`
+		Cmd     json.RawMessage `json:"cmd"`
 	}
-	if json.Unmarshal(input, &v) != nil || len(v.Command) == 0 {
+	if json.Unmarshal(input, &v) != nil {
+		return "", false
+	}
+	if len(v.Command) == 0 && shell {
+		v.Command = v.Cmd // Codex exec_command's own argument, as imports before 0.9 kept it
+	}
+	if len(v.Command) == 0 {
 		return "", false
 	}
 	var s string
@@ -95,12 +102,13 @@ func preview(s string) string {
 // Describe derives family and signature from an action's effective input.
 func Describe(a Action) Step {
 	tool := a.Tool
+	shell := false
 	switch strings.ToLower(tool) {
 	case "bash", "shell", "command_execution", "exec_command", "local_shell":
-		tool = "Bash"
+		tool, shell = "Bash", true
 	}
 	step := Step{Action: a, Family: tool, Signature: tool}
-	if command, ok := inputCommand(a.Input); ok {
+	if command, ok := inputCommand(a.Input, shell); ok {
 		step.Preview = preview(command)
 		step.commands = splitShell(command)
 		var families, signatures []string

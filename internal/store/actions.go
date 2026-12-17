@@ -98,7 +98,7 @@ func actionLiveKeyed(scope string) string {
  WHEN json_type(body,'$.item.exit_code') = 'integer' THEN json_extract(body,'$.item.exit_code')
  WHEN channel = 'opencode' AND json_type(body,'$.metadata.exit') = 'integer' THEN json_extract(body,'$.metadata.exit') END AS exit_code,
  CASE WHEN channel = 'pi' AND json_type(body,'$.durationMs') IN ('integer','real') THEN json_extract(body,'$.durationMs')
- WHEN channel = 'claude_hook' AND json_type(body,'$.duration_ms') IN ('integer','real') THEN json_extract(body,'$.duration_ms')
+ WHEN channel IN ('claude_hook','codex_hook') AND json_type(body,'$.duration_ms') IN ('integer','real') THEN json_extract(body,'$.duration_ms')
  WHEN channel = 'opencode' AND json_type(body,'$.time.end') IN ('integer','real') AND json_type(body,'$.time.start') IN ('integer','real')
  THEN json_extract(body,'$.time.end') - json_extract(body,'$.time.start')
  WHEN json_type(body,'$.details.wallTimeMs') IN ('integer','real') THEN json_extract(body,'$.details.wallTimeMs')

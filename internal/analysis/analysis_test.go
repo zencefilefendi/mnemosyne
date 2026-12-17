@@ -38,6 +38,14 @@ func TestSplitShellAndFamilies(t *testing.T) {
 	if s := Describe(bash("s", 1, "go test ./a/b -run TestFoo -count=1", false)).Signature; s != "Bash:go test <path> -run TestFoo -count=<n>" {
 		t.Errorf("signature %q", s)
 	}
+	// Codex exec_command's own argument, as imports before 0.9 recorded it;
+	// only shell tools read it.
+	if f := Describe(Action{Tool: "exec_command", Input: json.RawMessage(`{"cmd":"git status --short"}`)}).Family; f != "Bash:git status" {
+		t.Errorf("exec_command cmd family %q", f)
+	}
+	if f := Describe(Action{Tool: "mcp__x__run", Input: json.RawMessage(`{"cmd":"git status"}`)}).Family; f != "mcp__x__run" {
+		t.Errorf("a non-shell tool's cmd is not a command: %q", f)
+	}
 	a := Describe(bash("s", 1, "cat /tmp/x/one.txt | grep -c 42", false)).Signature
 	b := Describe(bash("s", 2, "cat ./two.md | grep -c 7", false)).Signature
 	if a != b {

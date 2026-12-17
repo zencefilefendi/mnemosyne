@@ -1,5 +1,39 @@
 # Changelog
 
+## v0.9.0
+
+Found by importing real Codex Desktop rollouts (codex 0.153) and checking
+each result against Codex's own source.
+
+- **Code mode's tool calls are imported.** When Codex runs in code mode,
+  the model writes a script and the commands and MCP calls that script
+  makes run as nested calls. Codex records those only as completed items,
+  so `import codex` used to skip them: the shell commands were invisible
+  to `loops`, `errors`, `patterns` and `targets`.
+  - Each nested call is now an action of its own, with its command or
+    arguments, output, exit code and failure.
+  - Its start and end times are the ones Codex recorded.
+  - The user's own shell commands and writes to a running process are
+    still left out, since the agent did not make them.
+- **Imported `exec_command` calls read like live ones.** Live Codex hooks
+  report the shell tool as `Bash` with `{"command": …}`. Imports kept the
+  raw `exec_command` with `{"cmd": …}`, so analysis saw an imported
+  Codex command as an opaque "Bash" call with no program or arguments.
+  - Imports now use the hook's name and field, keeping the other
+    arguments.
+  - Projects imported with earlier versions need nothing: analysis also
+    reads `cmd` for shell tools.
+  - MCP tool names are joined exactly as Codex hooks join them.
+- **Codex's own duration for MCP calls** is kept as the action's
+  source-reported duration. Shell commands get none: Codex's figure for
+  them covers only the process launch.
+- Re-importing a thread imported by v0.8 adds only the new calls. Tested
+  on a real rollout: it added 4 events, created no duplicates, and the
+  Merkle log stayed intact.
+- Calls imported earlier are not rewritten, because the log is
+  append-only. They keep their old tool name and get no duration. The
+  `cmd` fallback still lets analysis read their commands.
+
 ## v0.8.0
 
 - **`mnemo cost` without `--session` covers the whole project**, and

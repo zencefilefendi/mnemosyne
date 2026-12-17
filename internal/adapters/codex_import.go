@@ -107,8 +107,10 @@ func ReadCodexRollout(path string) (Transcript, error) {
 	}
 	defer f.Close()
 	type outcome struct {
-		failed   *bool
-		exitCode *int
+		failed     *bool
+		exitCode   *int
+		durationMS *float64
+		nested     *codexCall // set for items with no response_item call
 	}
 	calls := map[string]*codexCall{}
 	var order []string
@@ -168,13 +170,12 @@ func ReadCodexRollout(path string) (Transcript, error) {
 					if calls[item.CallID] != nil {
 						break
 					}
-					name := item.Name
-					if item.Namespace != "" {
-						name = item.Namespace + "__" + item.Name // as Codex hooks name MCP tools
-					}
-					c := &codexCall{id: item.CallID, name: name, at: l.Timestamp}
+					c := &codexCall{id: item.CallID, name: codexHookToolName(item.Namespace, item.Name), at: l.Timestamp}
 					if item.Type == "function_call" && json.Valid([]byte(item.Arguments)) {
 						c.input = json.RawMessage(item.Arguments)
+						if c.name == "exec_command" && item.Namespace == "" {
+							c.name, c.input = "Bash", codexExecCommandInput(c.input)
+						}
 					} else if item.Input != nil {
 						c.input, _ = json.Marshal(map[string]string{"input": *item.Input})
 					} else {
@@ -191,15 +192,29 @@ func ReadCodexRollout(path string) (Transcript, error) {
 				var ev struct {
 					Type string `json:"type"`
 					Item struct {
-						Type     string          `json:"type"`
-						ID       string          `json:"id"`
-						Content  json.RawMessage `json:"content"`
-						Status   string          `json:"status"`
-						ExitCode *int            `json:"exit_code"`
-						Result   struct {
-							IsError *bool `json:"isError"`
+						Type      string          `json:"type"`
+						ID        string          `json:"id"`
+						Content   json.RawMessage `json:"content"`
+						Status    string          `json:"status"`
+						ExitCode  *int            `json:"exit_code"`
+						Source    string          `json:"source"`
+						Command   []string        `json:"command"`
+						Cwd       string          `json:"cwd"`
+						Output    *string         `json:"aggregated_output"`
+						Server    string          `json:"server"`
+						Tool      string          `json:"tool"`
+						Arguments json.RawMessage `json:"arguments"`
+						Duration  struct {
+							Secs  *int64 `json:"secs"`
+							Nanos *int64 `json:"nanos"`
+						} `json:"duration"`
+						Result struct {
+							IsError *bool           `json:"isError"`
+							Content json.RawMessage `json:"content"`
 						} `json:"result"`
 					} `json:"item"`
+					StartedAtMS   int64 `json:"started_at_ms"`
+					CompletedAtMS int64 `json:"completed_at_ms"`
 				}
 				if json.Unmarshal(l.Payload, &ev) != nil || ev.Type != "item_completed" {
 					break
@@ -222,6 +237,37 @@ func ReadCodexRollout(path string) (Transcript, error) {
 					if o.failed == nil && ev.Item.ExitCode != nil {
 						failed := *ev.Item.ExitCode != 0
 						o.failed = &failed
+					}
+					// A unified-exec startup item's duration covers the launch,
+					// not the command, so only MCP calls report one.
+					if d := ev.Item.Duration; ev.Item.Type == "McpToolCall" && d.Secs != nil && d.Nanos != nil && *d.Secs >= 0 && *d.Nanos >= 0 {
+						ms := float64(*d.Secs)*1e3 + float64(*d.Nanos)/1e6
+						o.durationMS = &ms
+					}
+					// Code mode runs the tools its script calls as nested calls
+					// (call IDs "exec-<uuid>") that leave no response_item: only
+					// this item records them. A user's own shell command and
+					// writes to a running process are not agent tool calls.
+					switch ev.Item.Source {
+					case "user_shell", "userShell", "unified_exec_interaction", "unifiedExecInteraction":
+					default:
+						c := &codexCall{id: ev.Item.ID, at: codexMillis(ev.StartedAtMS, l.Timestamp),
+							outputAt: codexMillis(ev.CompletedAtMS, l.Timestamp), hasOutput: true}
+						if ev.Item.Type == "CommandExecution" {
+							c.name = "Bash"
+							c.input, _ = json.Marshal(map[string]any{"command": codexShellScript(ev.Item.Command), "cwd": ev.Item.Cwd})
+							if ev.Item.Output != nil {
+								c.output = *ev.Item.Output
+							}
+						} else {
+							c.name = codexHookToolName("mcp__"+ev.Item.Server, codexToolNameChars(ev.Item.Tool))
+							c.input = ev.Item.Arguments
+							if !json.Valid(c.input) {
+								c.input = json.RawMessage("{}")
+							}
+							c.output = codexOutputText(ev.Item.Result.Content)
+						}
+						o.nested = c
 					}
 					outcomes[ev.Item.ID] = o
 				}
@@ -265,6 +311,13 @@ func ReadCodexRollout(path string) (Transcript, error) {
 			break
 		}
 	}
+	for id, o := range outcomes {
+		if o.nested != nil && calls[id] == nil {
+			calls[id] = o.nested
+			order = append(order, id)
+		}
+	}
+	sort.SliceStable(order, func(i, j int) bool { return Before(calls[order[i]].at, calls[order[j]].at) })
 	for _, id := range order {
 		c := calls[id]
 		t.ToolCalls++
@@ -282,15 +335,81 @@ func ReadCodexRollout(path string) (Transcript, error) {
 				response["exit_code"] = *o.exitCode
 			}
 		}
+		post := map[string]any{"hook_event_name": "PostToolUse", "tool_use_id": id, "tool_name": c.name,
+			"tool_input": c.input, "tool_response": response}
+		if o, ok := outcomes[id]; ok && o.durationMS != nil {
+			post["duration_ms"] = *o.durationMS
+		}
 		add(model.Input{Type: "PostToolUse", SourceEventID: "result:" + id, ToolCallID: id, ToolName: c.name,
-			Payload: event(map[string]any{"hook_event_name": "PostToolUse", "tool_use_id": id, "tool_name": c.name,
-				"tool_input": c.input, "tool_response": response})}, c.outputAt)
+			Payload: event(post)}, c.outputAt)
 	}
 	for i := range t.Inputs {
 		t.Inputs[i].SourceSessionID = t.SourceSessionID
 	}
 	sort.SliceStable(t.Inputs, func(i, j int) bool { return Before(t.Inputs[i].ReceivedAt, t.Inputs[j].ReceivedAt) })
 	return t, nil
+}
+
+// codexHookToolName names a tool as Codex hooks do (codex-rs
+// tools/handlers/mcp.rs join_tool_name): namespace without trailing
+// underscores, "__", then the name without leading ones.
+func codexHookToolName(namespace, name string) string {
+	if namespace == "" {
+		return name
+	}
+	return strings.TrimRight(namespace, "_") + "__" + strings.TrimLeft(name, "_")
+}
+
+// codexToolNameChars keeps the characters a model-visible tool name may
+// hold; Codex replaces the rest (an MCP tool "a.b" is called as "a_b").
+func codexToolNameChars(name string) string {
+	return strings.Map(func(r rune) rune {
+		if r == '_' || r == '-' || r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9' {
+			return r
+		}
+		return '_'
+	}, name)
+}
+
+// codexExecCommandInput presents exec_command arguments as Codex's hook does
+// ({"command": cmd}), keeping its other arguments.
+func codexExecCommandInput(args json.RawMessage) json.RawMessage {
+	var fields map[string]json.RawMessage
+	if json.Unmarshal(args, &fields) != nil || fields == nil {
+		return args
+	}
+	if cmd, ok := fields["cmd"]; ok {
+		if _, taken := fields["command"]; !taken {
+			delete(fields, "cmd")
+			fields["command"] = cmd
+		}
+	}
+	out, err := json.Marshal(fields)
+	if err != nil {
+		return args
+	}
+	return out
+}
+
+// codexShellScript recovers the script from the argv Codex launched: a
+// shell run with -c or -lc and one script; anything else is joined.
+func codexShellScript(argv []string) string {
+	if len(argv) == 3 && (argv[1] == "-c" || argv[1] == "-lc") {
+		switch filepath.Base(argv[0]) {
+		case "bash", "zsh", "sh", "dash", "ksh", "fish", "pwsh", "powershell":
+			return argv[2]
+		}
+	}
+	return strings.Join(argv, " ")
+}
+
+// codexMillis renders a Unix millisecond time as the rollout's timestamps
+// are written, or returns fallback when there is none.
+func codexMillis(ms int64, fallback string) string {
+	if ms <= 0 {
+		return fallback
+	}
+	return time.UnixMilli(ms).UTC().Format("2006-01-02T15:04:05.000Z")
 }
 
 // codexOutputText renders a tool output: a string, or content items' text.
