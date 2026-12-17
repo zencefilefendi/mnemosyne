@@ -129,7 +129,8 @@ func TestCodexHooksLive(t *testing.T) {
 	t.Logf("harness: %s", bytes.TrimSpace(version))
 	srv := scriptedResponses(t, []map[string]any{
 		execCall("call_live_ok", "echo hello-mnemo"),
-		execCall("call_live_bad", "ls /nonexistent-mnemo-dir"),
+		// Exit 1 with both GNU and BSD cat (GNU ls would exit 2).
+		execCall("call_live_bad", "cat /nonexistent-mnemo-file"),
 	})
 	type variant struct {
 		name     string
@@ -189,7 +190,7 @@ func TestCodexHooksLive(t *testing.T) {
 			if strings.Join(got, " ") != want {
 				t.Fatalf("actions:\n got %v\nwant %v\nrun output:\n%s", got, want, out)
 			}
-			if errs, _ := run(t, project, env, mnemo, "errors"); !strings.Contains(errs, "Bash:ls") {
+			if errs, _ := run(t, project, env, mnemo, "errors"); !strings.Contains(errs, "Bash:cat") {
 				t.Fatalf("errors should name the failing command:\n%s", errs)
 			}
 			if verify, code := run(t, project, env, mnemo, "verify"); code != 0 || !strings.Contains(verify, "intact") {
