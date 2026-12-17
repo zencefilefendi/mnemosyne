@@ -22,6 +22,26 @@ import (
 // rollout (the transcript its hooks name). Hooks themselves carry no usage.
 const CodexUsageType = "codex_usage"
 
+// CodexOutcomeType is how one tool call ended, harvested from the rollout's
+// completed item: Codex's PostToolUse hook gives only the output text, so
+// exit codes and failures are known only from there. It is an allowlist:
+// the call's identity, name and input (which hooks also record), and its
+// status, never its output.
+const CodexOutcomeType = "codex_tool_outcome"
+
+type codexToolOutcome struct {
+	Type       string          `json:"type"`
+	ToolUseID  string          `json:"tool_use_id"`
+	ToolName   string          `json:"tool_name,omitempty"`
+	ToolInput  json.RawMessage `json:"tool_input,omitempty"`
+	ItemType   string          `json:"item_type"`
+	Status     string          `json:"status,omitempty"`
+	IsError    *bool           `json:"isError,omitempty"`
+	ExitCode   *int            `json:"exit_code,omitempty"`
+	DurationMS *float64        `json:"duration_ms,omitempty"`
+	Timestamp  string          `json:"timestamp,omitempty"`
+}
+
 // codexUsage is an allowlist: identity and counters, never content.
 type codexUsage struct {
 	Type       string `json:"type"`
@@ -54,8 +74,8 @@ type codexLine struct {
 	} `json:"payload"`
 }
 
-// HarvestCodexUsage returns one usage observation per response recorded
-// after the cursor. Like Gemini recordings, a rollout file may be replaced,
+// HarvestCodexUsage returns one usage observation per response, and one
+// outcome per completed agent tool call, recorded after the cursor. Like Gemini recordings, a rollout file may be replaced,
 // so the cursor is keyed by the file's identity; response IDs deduplicate.
 func HarvestCodexUsage(transcript, cursorDir string) ([]model.Input, func() error, error) {
 	noop := func() error { return nil }
@@ -110,8 +130,9 @@ func HarvestCodexUsage(transcript, cursorDir string) ([]model.Input, func() erro
 	}
 	reader := bufio.NewReaderSize(io.LimitReader(f, maxHarvestBytes), 1<<20)
 	offset := cursor.Offset
-	order := []string{}
+	order, outcomeOrder := []string{}, []string{}
 	latest := map[string]codexUsage{}
+	outcomes := map[string]codexToolOutcome{}
 	turnModels := map[string]string{}
 	lastModel := cursor.Model
 	for {
@@ -125,6 +146,33 @@ func HarvestCodexUsage(transcript, cursorDir string) ([]model.Input, func() erro
 			if json.Unmarshal(line, &tc) == nil && tc.Type == "turn_context" && tc.Payload.Model != "" {
 				turnModels[tc.Payload.TurnID], lastModel = tc.Payload.Model, tc.Payload.Model
 			}
+			continue
+		}
+		if bytes.Contains(line, []byte(`"item_completed"`)) {
+			var l struct {
+				Timestamp string         `json:"timestamp"`
+				Type      string         `json:"type"`
+				Payload   codexItemEvent `json:"payload"`
+			}
+			if json.Unmarshal(line, &l) != nil || l.Type != "event_msg" || l.Payload.Type != "item_completed" || l.Payload.Item.ID == "" {
+				continue
+			}
+			switch l.Payload.Item.Type {
+			case "CommandExecution", "McpToolCall":
+			default:
+				continue
+			}
+			o := l.Payload.toolOutcome(l.Timestamp)
+			if o.call == nil {
+				continue // the user's own command, not an agent tool call
+			}
+			out := codexToolOutcome{Type: CodexOutcomeType, ToolUseID: o.call.id, ToolName: o.call.name, ToolInput: o.call.input,
+				ItemType: l.Payload.Item.Type, Status: l.Payload.Item.Status, IsError: o.failed, ExitCode: o.exitCode,
+				DurationMS: o.durationMS, Timestamp: o.call.outputAt}
+			if _, seen := outcomes[o.call.id]; !seen {
+				outcomeOrder = append(outcomeOrder, o.call.id)
+			}
+			outcomes[o.call.id] = out
 			continue
 		}
 		if !bytes.Contains(line, []byte(`"token_usage_record"`)) {
@@ -152,7 +200,20 @@ func HarvestCodexUsage(transcript, cursorDir string) ([]model.Input, func() erro
 		}
 		latest[id] = u
 	}
-	inputs := make([]model.Input, 0, len(order))
+	inputs := make([]model.Input, 0, len(order)+len(outcomeOrder))
+	for _, id := range outcomeOrder {
+		o := outcomes[id]
+		payload, err := json.Marshal(o)
+		if err != nil {
+			return nil, noop, err
+		}
+		in := model.Input{Harness: "codex", AdapterVersion: "1", Type: CodexOutcomeType, SourceEventID: "outcome:" + id,
+			ToolCallID: id, ToolName: o.ToolName, Payload: payload}
+		if _, err := time.Parse(time.RFC3339Nano, o.Timestamp); err == nil {
+			in.SourceTimestamp = o.Timestamp
+		}
+		inputs = append(inputs, in)
+	}
 	for _, id := range order {
 		u := latest[id]
 		payload, err := json.Marshal(u)

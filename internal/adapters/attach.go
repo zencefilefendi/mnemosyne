@@ -76,7 +76,9 @@ func hookCommand(harness, executable, root string) string {
 	if info, err := os.Stat(fast); err == nil && info.Mode().IsRegular() && info.Mode().Perm()&0111 != 0 {
 		return hookMarker + "exec " + shellQuote(fast) + " " + harness + " " + shellQuote(root) + " " + shellQuote(executable)
 	}
-	failure := `"$status"`
+	// Codex runs hook commands with the user's $SHELL -lc, so the script
+	// must mean the same in sh, bash and zsh: zsh's $status is read-only.
+	failure := `"$rc"`
 	if harness == "claude" || harness == "gemini" {
 		failure = "1" // 2 would block the action
 	}
@@ -85,8 +87,8 @@ if [ -n "${MNEMO_CAPTURE_STATUS_DIR:-}" ]; then
   pending=$(mktemp "${MNEMO_CAPTURE_STATUS_DIR}/` + harness + `.XXXXXXXXXX") || exit 1
 fi
 ` + shellQuote(executable) + " --project " + shellQuote(root) + ` hook ` + harness + ` >/dev/null
-status=$?
-if [ "$status" -ne 0 ]; then
+rc=$?
+if [ "$rc" -ne 0 ]; then
   exit ` + failure + `
 fi
 if [ -n "$pending" ]; then

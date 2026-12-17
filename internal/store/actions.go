@@ -30,14 +30,14 @@ func actionLiveKeyed(scope string) string {
  WHEN harness = 'claude' THEN 'claude_hook'
  WHEN harness = 'gemini' THEN 'gemini_hook'
  WHEN harness = 'opencode' THEN 'opencode'
- WHEN type IN ('PreToolUse','PermissionRequest','PostToolUse') THEN 'codex_hook'
+ WHEN type IN ('PreToolUse','PermissionRequest','PostToolUse','codex_tool_outcome') THEN 'codex_hook'
  ELSE 'codex_stream' END AS channel,
  sum(CASE WHEN type = 'turn.started' THEN 1 ELSE 0 END) OVER (
  PARTITION BY session_id, harness, source_session_id, agent_id ORDER BY sequence) AS turn_generation
  FROM events
  WHERE ((harness IN ('omp','pi') AND type IN ('tool_call','tool_execution_start','tool_result',
  'tool_execution_end','tool_execution_update','tool_approval_requested','tool_approval_resolved'))
- OR (harness = 'codex' AND type IN ('PreToolUse','PermissionRequest','PostToolUse',
+ OR (harness = 'codex' AND type IN ('PreToolUse','PermissionRequest','PostToolUse','codex_tool_outcome',
  'item.started','item.completed','turn.started'))
  OR (harness = 'claude' AND type IN ('PreToolUse','PermissionRequest','PostToolUse','PostToolUseFailure'))
  OR (harness = 'gemini' AND type IN ('BeforeTool','AfterTool'))
@@ -58,13 +58,13 @@ func actionLiveKeyed(scope string) string {
  ELSE '' END AS tool,
  CASE WHEN type IN ('tool_call','PreToolUse') THEN 'proposal'
  WHEN type IN ('tool_execution_start','item.started','BeforeTool','tool.execute.before') THEN 'start'
- WHEN type IN ('tool_result','tool_execution_end','PostToolUse','PostToolUseFailure','item.completed','AfterTool','tool.execute.after','tool.error') THEN 'result'
+ WHEN type IN ('tool_result','tool_execution_end','PostToolUse','PostToolUseFailure','item.completed','AfterTool','tool.execute.after','tool.error','codex_tool_outcome') THEN 'result'
  WHEN type = 'tool_execution_update' THEN 'update' ELSE 'approval' END AS stage,
  CASE
  WHEN type IN ('tool_execution_start','tool_execution_update','tool.execute.before','tool.execute.after') THEN body -> '$.args'
  WHEN type = 'tool.error' THEN body -> '$.input'
  WHEN type IN ('tool_call','tool_result') THEN body -> '$.input'
- WHEN type IN ('PreToolUse','PermissionRequest','PostToolUse','PostToolUseFailure','BeforeTool','AfterTool') THEN body -> '$.tool_input'
+ WHEN type IN ('PreToolUse','PermissionRequest','PostToolUse','PostToolUseFailure','BeforeTool','AfterTool','codex_tool_outcome') THEN body -> '$.tool_input'
  WHEN type IN ('item.started','item.completed') THEN CASE json_extract(body,'$.item.type')
  WHEN 'command_execution' THEN CASE WHEN json_type(body,'$.item.command') = 'text' THEN json_object('command',json_extract(body,'$.item.command')) END
  WHEN 'mcp_tool_call' THEN body -> '$.item.arguments'
@@ -157,7 +157,7 @@ const actionTailSQL = `, grouped AS (
  min(CASE WHEN stage = 'proposal' THEN sequence END) AS proposal,
  min(CASE WHEN stage = 'start' THEN sequence END) AS start,
  min(CASE WHEN stage = 'result' THEN sequence END) AS result,
- min(CASE WHEN type = 'tool_execution_end' THEN sequence END) AS ending,
+ min(CASE WHEN type IN ('tool_execution_end','codex_tool_outcome') THEN sequence END) AS ending,
  max(CASE WHEN stage = 'approval' THEN sequence END) AS approval,
  max(CASE WHEN stage = 'update' THEN sequence END) AS updating
  FROM keyed GROUP BY identity

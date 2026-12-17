@@ -1,5 +1,39 @@
 # Changelog
 
+## v0.10.0
+
+The first live test of Codex hooks. Codex CLI 0.178 was pointed at a
+scripted local model server: the model asked for one shell command that
+succeeds and one that fails. No account or credentials were used, and
+nothing left the machine. The test found two problems.
+
+- **Live Codex captures now show failures and exit codes.** Codex's
+  `PostToolUse` hook passes only a command's output text, so a failing
+  command was recorded as if it had succeeded. `loops` and `errors` saw
+  no Codex failures at all. The rollout file the hooks name does record
+  every call's exit code and status. At each Stop, mnemo now reads them
+  as `codex_tool_outcome` events, in the same pass that already collects
+  token usage.
+  - Each outcome becomes its call's exit code and failure, plus Codex's
+    duration for MCP calls.
+  - The event keeps the call's name, input and status, never its output.
+  - Code-mode calls that no hook reported also appear, as in imports.
+- **The hook script failed under zsh.** This affects installs without
+  `mnemo-hook` beside `mnemo`; release archives, Homebrew and
+  `go install ./cmd/...` all ship it.
+  - Codex runs hook commands with the user's `$SHELL`, which is zsh by
+    default on macOS. In zsh, `$status` is read-only, so the script
+    stopped after recording each event.
+  - As a result, Codex marked every hook "Failed", and `mnemo run`
+    reported capture as incomplete.
+  - The script now uses a variable name that is safe in every shell.
+  - A new test runs the script under every shell available (sh, bash,
+    zsh, dash, ksh). CI now installs zsh and ksh for it.
+- Verified live through both the `mnemo-hook` path and the script path:
+  Codex shows no hook failures, capture is complete, and both exit codes
+  are correct. The failing command is listed by `errors`, and the Merkle
+  log is intact.
+
 ## v0.9.0
 
 Found by importing real Codex Desktop rollouts (codex 0.153) and checking

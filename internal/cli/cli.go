@@ -494,16 +494,16 @@ func (a *App) recordHook(ctx context.Context, s *store.Store, harness string, ra
 	}
 	// Gemini and Codex hooks carry no usage: read it from the transcript the
 	// hook names, at turn and session boundaries.
-	harvest, usageType := (func(string, string) ([]model.Input, func() error, error))(nil), ""
+	harvest := (func(string, string) ([]model.Input, func() error, error))(nil)
 	transcript, agent := fields.TranscriptPath, ""
 	switch {
 	case harness == "gemini" && (input.Type == "AfterAgent" || input.Type == "SessionEnd" || input.Type == "PreCompress"):
-		harvest, usageType = adapters.HarvestGeminiUsage, adapters.GeminiUsageType
+		harvest = adapters.HarvestGeminiUsage
 	case harness == "codex" && (input.Type == "Stop" || input.Type == "SessionEnd" || input.Type == "PreCompact" || input.Type == "Interrupt"):
-		harvest, usageType = adapters.HarvestCodexUsage, adapters.CodexUsageType
+		harvest = adapters.HarvestCodexUsage
 	case harness == "codex" && input.Type == "SubagentStop":
 		// A subagent writes its own rollout; its usage is the subagent's.
-		harvest, usageType = adapters.HarvestCodexUsage, adapters.CodexUsageType
+		harvest = adapters.HarvestCodexUsage
 		transcript, agent = fields.AgentTranscriptPath, input.AgentID
 	}
 	if harvest != nil {
@@ -513,7 +513,7 @@ func (a *App) recordHook(ctx context.Context, s *store.Store, harness string, ra
 			inputs, commit, err := harvest(transcript, filepath.Join(project.Root, ".mnemo", "cursors"))
 			harvestErr = err
 			if err == nil {
-				harvestErr = storeHarvest(ctx, s, input, harness, usageType, agent, inputs, commit, record)
+				harvestErr = storeHarvest(ctx, s, input, harness, agent, inputs, commit, record)
 			}
 		}
 		if harvestErr != nil {
@@ -538,25 +538,31 @@ func (a *App) harvestClaude(ctx context.Context, s *store.Store, hook model.Inpu
 	if err != nil {
 		return err
 	}
-	return storeHarvest(ctx, s, hook, "claude", adapters.ClaudeUsageType, agent, inputs, commit, record)
+	return storeHarvest(ctx, s, hook, "claude", agent, inputs, commit, record)
 }
 
 // storeHarvest stores harvested usage under the hook's source session, then
 // advances the cursor. Usage already stored by an earlier execution of the
 // same conversation is skipped; replays are duplicates, not errors.
-func storeHarvest(ctx context.Context, s *store.Store, hook model.Input, harness, usageType, agent string, inputs []model.Input, commit func() error,
+func storeHarvest(ctx context.Context, s *store.Store, hook model.Input, harness, agent string, inputs []model.Input, commit func() error,
 	record func(model.Input, store.SourceLifecycle) error) error {
-	ids := make([]string, len(inputs))
-	for i, in := range inputs {
-		ids[i] = in.SourceEventID
+	// A harvest may return more than one type (Codex: usage and outcomes);
+	// each is deduplicated within its own type.
+	ids := map[string][]string{}
+	for _, in := range inputs {
+		ids[in.Type] = append(ids[in.Type], in.SourceEventID)
 	}
-	known, err := s.KnownSourceEvents(ctx, harness, hook.SourceSessionID, agent, usageType, ids)
-	if err != nil {
-		return err
+	known := map[string]map[string]bool{}
+	for typ, list := range ids {
+		k, err := s.KnownSourceEvents(ctx, harness, hook.SourceSessionID, agent, typ, list)
+		if err != nil {
+			return err
+		}
+		known[typ] = k
 	}
 	var failures []error
 	for _, in := range inputs {
-		if known[in.SourceEventID] {
+		if known[in.Type][in.SourceEventID] {
 			continue // Already stored under an earlier execution of this conversation.
 		}
 		in.SourceSessionID, in.AgentID, in.WorkingDirectory = hook.SourceSessionID, agent, hook.WorkingDirectory
